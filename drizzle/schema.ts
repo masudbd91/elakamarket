@@ -1,17 +1,20 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import {
+  boolean,
+  double,
+  int,
+  mysqlEnum,
+  mysqlTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/mysql-core";
 
 /**
- * Core user table backing auth flow.
- * Extend this file with additional tables as your product grows.
- * Columns use camelCase to match both database fields and generated types.
+ * Core starter user table preserved for template compatibility.
  */
 export const users = mysqlTable("users", {
-  /**
-   * Surrogate primary key. Auto-incremented numeric value managed by the database.
-   * Use this for relations between tables.
-   */
   id: int("id").autoincrement().primaryKey(),
-  /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   name: text("name"),
   email: varchar("email", { length: 320 }),
@@ -25,4 +28,199 @@ export const users = mysqlTable("users", {
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
-// TODO: Add your tables here
+/**
+ * Seed tracking table to keep initial Bangladesh data idempotent across restarts.
+ */
+export const seedMeta = mysqlTable("seed_meta", {
+  key: varchar("key", { length: 64 }).primaryKey(),
+  completedAt: timestamp("completedAt").defaultNow().notNull(),
+});
+
+/**
+ * Verified Bangladesh neighborhoods with coordinates for Haversine distance & 2-nearby rules.
+ */
+export const neighborhoods = mysqlTable("neighborhoods", {
+  id: int("id").autoincrement().primaryKey(),
+  slug: varchar("slug", { length: 64 }).notNull().unique(),
+  nameEn: varchar("nameEn", { length: 120 }).notNull(),
+  nameBn: varchar("nameBn", { length: 120 }).notNull(),
+  city: varchar("city", { length: 80 }).notNull(),
+  zone: varchar("zone", { length: 80 }).notNull(),
+  lat: double("lat").notNull(),
+  lng: double("lng").notNull(),
+  landmark: varchar("landmark", { length: 160 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Neighborhood = typeof neighborhoods.$inferSelect;
+
+/**
+ * Phone-number-only, once-per-device Elaka accounts.
+ * Both `phone` and `deviceId` are UNIQUE so each device binds to one phone number only.
+ */
+export const elakaUsers = mysqlTable("elaka_users", {
+  id: int("id").autoincrement().primaryKey(),
+  phone: varchar("phone", { length: 24 }).notNull().unique(),
+  deviceId: varchar("deviceId", { length: 128 }).notNull().unique(),
+  displayName: varchar("displayName", { length: 80 }).notNull(),
+  avatarColor: varchar("avatarColor", { length: 16 }).default("#2C99D6").notNull(),
+  trustScoreTenths: int("trustScoreTenths").default(365).notNull(),
+  primaryNeighborhoodId: int("primaryNeighborhoodId").notNull(),
+  secondaryNeighborhoodId: int("secondaryNeighborhoodId"),
+  activeScope: mysqlEnum("activeScope", ["primary", "secondary", "both"])
+    .default("both")
+    .notNull(),
+  firstBadgeUnlocked: boolean("firstBadgeUnlocked").default(false).notNull(),
+  isSeedAccount: boolean("isSeedAccount").default(false).notNull(),
+  verifiedAt: timestamp("verifiedAt").defaultNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type ElakaUser = typeof elakaUsers.$inferSelect;
+
+/**
+ * Short-lived 6-digit phone OTP verification challenges.
+ */
+export const phoneOtps = mysqlTable("phone_otps", {
+  id: int("id").autoincrement().primaryKey(),
+  phone: varchar("phone", { length: 24 }).notNull(),
+  deviceId: varchar("deviceId", { length: 128 }).notNull(),
+  code: varchar("code", { length: 10 }).notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  consumedAt: timestamp("consumedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/**
+ * Durable device sessions so verified users stay signed in once per device.
+ */
+export const elakaSessions = mysqlTable("elaka_sessions", {
+  id: int("id").autoincrement().primaryKey(),
+  token: varchar("token", { length: 128 }).notNull().unique(),
+  userId: int("userId").notNull(),
+  deviceId: varchar("deviceId", { length: 128 }).notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/**
+ * Hyper-local marketplace listings in BDT.
+ */
+export const listings = mysqlTable("listings", {
+  id: int("id").autoincrement().primaryKey(),
+  sellerId: int("sellerId").notNull(),
+  neighborhoodId: int("neighborhoodId").notNull(),
+  title: varchar("title", { length: 160 }).notNull(),
+  description: text("description").notNull(),
+  category: varchar("category", { length: 40 }).notNull(),
+  priceBdt: int("priceBdt").default(0).notNull(),
+  isFree: boolean("isFree").default(false).notNull(),
+  isNegotiable: boolean("isNegotiable").default(true).notNull(),
+  condition: varchar("condition", { length: 32 }).default("good").notNull(),
+  status: mysqlEnum("status", ["available", "reserved", "sold"])
+    .default("available")
+    .notNull(),
+  imageUrl: varchar("imageUrl", { length: 512 }),
+  meetupLandmark: varchar("meetupLandmark", { length: 160 }).notNull(),
+  viewsCount: int("viewsCount").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type Listing = typeof listings.$inferSelect;
+
+/**
+ * Saved/hearted listings per Elaka user.
+ */
+export const listingFavorites = mysqlTable(
+  "listing_favorites",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: int("userId").notNull(),
+    listingId: int("listingId").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("uniq_user_listing_fav").on(table.userId, table.listingId)],
+);
+
+/**
+ * Neighborhood community stories, questions, alerts, and local discussions.
+ */
+export const communityPosts = mysqlTable("community_posts", {
+  id: int("id").autoincrement().primaryKey(),
+  authorId: int("authorId").notNull(),
+  neighborhoodId: int("neighborhoodId").notNull(),
+  topic: varchar("topic", { length: 40 }).notNull(),
+  title: varchar("title", { length: 160 }).notNull(),
+  body: text("body").notNull(),
+  imageUrl: varchar("imageUrl", { length: 512 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export const communityLikes = mysqlTable(
+  "community_likes",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: int("userId").notNull(),
+    postId: int("postId").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("uniq_user_post_like").on(table.userId, table.postId)],
+);
+
+export const communityComments = mysqlTable("community_comments", {
+  id: int("id").autoincrement().primaryKey(),
+  postId: int("postId").notNull(),
+  authorId: int("authorId").notNull(),
+  body: text("body").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/**
+ * Nearby local places & neighborhood businesses shown on the Nearby Map & Directory.
+ */
+export const localPlaces = mysqlTable("local_places", {
+  id: int("id").autoincrement().primaryKey(),
+  neighborhoodId: int("neighborhoodId").notNull(),
+  addedByUserId: int("addedByUserId").notNull(),
+  name: varchar("name", { length: 140 }).notNull(),
+  category: varchar("category", { length: 40 }).notNull(),
+  address: varchar("address", { length: 200 }).notNull(),
+  openHours: varchar("openHours", { length: 80 }).notNull(),
+  phoneHint: varchar("phoneHint", { length: 40 }),
+  description: text("description").notNull(),
+  lat: double("lat").notNull(),
+  lng: double("lng").notNull(),
+  ratingTenths: int("ratingTenths").default(46).notNull(),
+  reviewsCount: int("reviewsCount").default(1).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/**
+ * Contextual chat threads anchored to a specific marketplace listing.
+ */
+export const chatThreads = mysqlTable(
+  "chat_threads",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    listingId: int("listingId").notNull(),
+    buyerId: int("buyerId").notNull(),
+    sellerId: int("sellerId").notNull(),
+    lastMessageText: varchar("lastMessageText", { length: 255 }).default("").notNull(),
+    lastMessageAt: timestamp("lastMessageAt").defaultNow().notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uniq_listing_buyer_thread").on(table.listingId, table.buyerId),
+  ],
+);
+
+export const chatMessages = mysqlTable("chat_messages", {
+  id: int("id").autoincrement().primaryKey(),
+  threadId: int("threadId").notNull(),
+  senderId: int("senderId").notNull(),
+  body: text("body").notNull(),
+  isRead: boolean("isRead").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});

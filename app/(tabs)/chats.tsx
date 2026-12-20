@@ -1,0 +1,262 @@
+import React from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { Image } from "expo-image";
+import { useRouter } from "expo-router";
+import { ScreenContainer } from "@/components/screen-container";
+import { AvatarCircle } from "@/components/elaka-ui";
+import { IconSymbol } from "@/components/ui/icon-symbol";
+import { useElaka } from "@/lib/elaka-context";
+import { resolveAssetUrl } from "@/lib/elaka-device";
+import { trpc } from "@/lib/trpc";
+import { ELAKA_COLORS, formatBdt, formatRelativeTime } from "@/shared/elaka";
+
+export default function ChatsScreen() {
+  const router = useRouter();
+  const { user } = useElaka();
+
+  const chatsQuery = trpc.elaka.chats.list.useQuery(undefined, {
+    enabled: Boolean(user),
+    refetchInterval: 10_000,
+  });
+
+  if (!user) return null;
+
+  return (
+    <ScreenContainer edges={["top", "left", "right"]}>
+      <View style={styles.header}>
+        <Text style={styles.headerTitle}>Chats · চ্যাট</Text>
+        <Text style={styles.headerSub}>Safe neighbor-to-neighbor conversations</Text>
+      </View>
+
+      {chatsQuery.isLoading ? (
+        <View style={styles.centerBox}>
+          <ActivityIndicator size="large" color={ELAKA_COLORS.skyBlue} />
+        </View>
+      ) : (
+        <FlatList
+          data={chatsQuery.data ?? []}
+          keyExtractor={(item) => String(item.id)}
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={chatsQuery.isRefetching}
+              onRefresh={() => {
+                void chatsQuery.refetch();
+              }}
+              tintColor={ELAKA_COLORS.skyBlue}
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyBox}>
+              <View style={styles.emptyIconWrap}>
+                <IconSymbol name="message.fill" size={30} color={ELAKA_COLORS.skyBlue} />
+              </View>
+              <Text style={styles.emptyTitle}>No chats yet · এখনো কোনো চ্যাট নেই</Text>
+              <Text style={styles.emptySub}>
+                Open any listing on the Home feed and tap “Chat with Neighbor” to arrange a safe
+                local meetup.
+              </Text>
+              <Pressable
+                onPress={() => router.push("/(tabs)")}
+                style={({ pressed }) => [styles.browseBtn, pressed && { opacity: 0.85 }]}
+              >
+                <Text style={styles.browseBtnText}>Browse Local Marketplace</Text>
+              </Pressable>
+            </View>
+          }
+          renderItem={({ item }) => {
+            const thumb = resolveAssetUrl(item.listingImageUrl);
+            return (
+              <Pressable
+                onPress={() =>
+                  router.push({ pathname: "/chat/[id]", params: { id: String(item.id) } })
+                }
+                style={({ pressed }) => [styles.threadCard, pressed && { opacity: 0.9 }]}
+              >
+                <AvatarCircle name={item.peerName} color={item.peerAvatarColor} size={46} />
+
+                <View style={styles.threadMid}>
+                  <View style={styles.threadTopRow}>
+                    <Text style={styles.peerName} numberOfLines={1}>
+                      {item.peerName}
+                    </Text>
+                    <Text style={styles.nbLabel}>
+                      {item.neighborhoodNameEn} · {formatRelativeTime(item.lastMessageAt)}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.lastMsg} numberOfLines={1}>
+                    {item.lastMessageText}
+                  </Text>
+
+                  <Text style={styles.listingMeta} numberOfLines={1}>
+                    {item.listingTitle} · {formatBdt(item.listingPriceBdt, item.listingIsFree)}
+                  </Text>
+                </View>
+
+                <View style={styles.threadRight}>
+                  {thumb ? (
+                    <Image source={{ uri: thumb }} style={styles.miniThumb} contentFit="cover" />
+                  ) : (
+                    <View style={[styles.miniThumb, styles.miniThumbFallback]}>
+                      <IconSymbol name="photo" size={18} color={ELAKA_COLORS.skyBlue} />
+                    </View>
+                  )}
+                  {item.unreadCount > 0 ? (
+                    <View style={styles.unreadPill}>
+                      <Text style={styles.unreadText}>{item.unreadCount}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          }}
+        />
+      )}
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    backgroundColor: ELAKA_COLORS.cardWhite,
+    borderBottomWidth: 1,
+    borderBottomColor: ELAKA_COLORS.border,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: "900",
+    color: ELAKA_COLORS.ink,
+  },
+  headerSub: {
+    fontSize: 12.5,
+    color: ELAKA_COLORS.muted,
+    marginTop: 2,
+  },
+  listContent: {
+    padding: 14,
+    gap: 10,
+    flexGrow: 1,
+  },
+  threadCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: ELAKA_COLORS.cardWhite,
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: ELAKA_COLORS.border,
+    gap: 12,
+  },
+  threadMid: {
+    flex: 1,
+    gap: 3,
+  },
+  threadTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  peerName: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: ELAKA_COLORS.ink,
+    flexShrink: 1,
+  },
+  nbLabel: {
+    fontSize: 11.5,
+    color: ELAKA_COLORS.muted,
+  },
+  lastMsg: {
+    fontSize: 13.5,
+    color: ELAKA_COLORS.inkSecondary,
+    fontWeight: "500",
+  },
+  listingMeta: {
+    fontSize: 11.5,
+    color: ELAKA_COLORS.skyBlueDark,
+    fontWeight: "700",
+  },
+  threadRight: {
+    alignItems: "flex-end",
+    gap: 6,
+  },
+  miniThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+  },
+  miniThumbFallback: {
+    backgroundColor: ELAKA_COLORS.skyBlueSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unreadPill: {
+    backgroundColor: ELAKA_COLORS.scarletRed,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 99,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+  unreadText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  centerBox: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyBox: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 32,
+    gap: 10,
+  },
+  emptyIconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: ELAKA_COLORS.skyBlueSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyTitle: {
+    fontSize: 16.5,
+    fontWeight: "800",
+    color: ELAKA_COLORS.ink,
+  },
+  emptySub: {
+    fontSize: 13.5,
+    color: ELAKA_COLORS.muted,
+    textAlign: "center",
+    lineHeight: 20,
+  },
+  browseBtn: {
+    backgroundColor: ELAKA_COLORS.skyBlue,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 12,
+    marginTop: 4,
+  },
+  browseBtnText: {
+    color: "#FFFFFF",
+    fontWeight: "800",
+    fontSize: 14,
+  },
+});

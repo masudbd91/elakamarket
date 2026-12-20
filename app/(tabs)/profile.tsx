@@ -1,0 +1,543 @@
+import React, { useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { Image } from "expo-image";
+import { useRouter } from "expo-router";
+import { ScreenContainer } from "@/components/screen-container";
+import { AvatarCircle, ConfirmModal, StatusBadge, TrustMeter } from "@/components/elaka-ui";
+import { IconSymbol } from "@/components/ui/icon-symbol";
+import { useElaka, type ElakaUserProfile } from "@/lib/elaka-context";
+import { resolveAssetUrl } from "@/lib/elaka-device";
+import { trpc } from "@/lib/trpc";
+import { ELAKA_COLORS, formatBdt, formatRelativeTime } from "@/shared/elaka";
+
+type ActivityTab = "mine" | "saved" | "posts";
+
+export default function ProfileScreen() {
+  const router = useRouter();
+  const { user, updateLocalUser, resetDeletedSession } = useElaka();
+  const [activityTab, setActivityTab] = useState<ActivityTab>("mine");
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(user?.displayName ?? "");
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+
+  const myListingsQuery = trpc.elaka.listings.feed.useQuery(
+    { mineOnly: true },
+    { enabled: Boolean(user) && activityTab === "mine" },
+  );
+  const savedListingsQuery = trpc.elaka.listings.feed.useQuery(
+    { savedOnly: true },
+    { enabled: Boolean(user) && activityTab === "saved" },
+  );
+  const myPostsQuery = trpc.elaka.community.feed.useQuery(
+    { mineOnly: true },
+    { enabled: Boolean(user) && activityTab === "posts" },
+  );
+
+  const updateProfileMutation = trpc.elaka.auth.updateProfile.useMutation();
+  const deleteAccountMutation = trpc.elaka.auth.deleteAccount.useMutation();
+
+  if (!user) return null;
+
+  const handleSaveName = async () => {
+    if (draftName.trim().length < 2) return;
+    const updated = await updateProfileMutation.mutateAsync({
+      displayName: draftName.trim(),
+    });
+    updateLocalUser(updated as ElakaUserProfile);
+    setEditingName(false);
+  };
+
+  const handleDeleteAccount = async () => {
+    await deleteAccountMutation.mutateAsync();
+    setDeleteModalOpen(false);
+    await resetDeletedSession();
+    router.replace("/onboarding");
+  };
+
+  const activeListings =
+    activityTab === "mine" ? (myListingsQuery.data ?? []) : (savedListingsQuery.data ?? []);
+
+  return (
+    <ScreenContainer edges={["top", "left", "right"]}>
+      <ScrollView contentContainerStyle={styles.scrollContent}>
+        {/* Identity Header */}
+        <View style={styles.profileCard}>
+          <View style={styles.profileRow}>
+            <AvatarCircle name={user.displayName} color={user.avatarColor} size={58} />
+            <View style={{ flex: 1, gap: 4 }}>
+              {editingName ? (
+                <View style={styles.editNameRow}>
+                  <TextInput
+                    value={draftName}
+                    onChangeText={setDraftName}
+                    style={styles.nameInput}
+                    maxLength={50}
+                    autoFocus
+                  />
+                  <Pressable
+                    onPress={handleSaveName}
+                    style={({ pressed }) => [styles.saveMiniBtn, pressed && { opacity: 0.8 }]}
+                  >
+                    <Text style={styles.saveMiniText}>Save</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.nameRow}>
+                  <Text style={styles.displayName}>{user.displayName}</Text>
+                  <Pressable
+                    onPress={() => {
+                      setDraftName(user.displayName);
+                      setEditingName(true);
+                    }}
+                    style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+                  >
+                    <Text style={styles.editLink}>Edit</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              <View style={styles.verifiedRow}>
+                <IconSymbol name="checkmark.seal.fill" size={15} color={ELAKA_COLORS.skyBlue} />
+                <Text style={styles.phoneText}>{user.maskedPhone}</Text>
+              </View>
+              <View style={styles.deviceBadge}>
+                <IconSymbol name="phone.fill" size={12} color={ELAKA_COLORS.skyBlueDark} />
+                <Text style={styles.deviceBadgeText}>
+                  Verified Once on This Device · 1 Device Policy
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {user.firstBadgeUnlocked ? (
+            <View style={styles.badgeStrip}>
+              <IconSymbol name="sparkles" size={16} color={ELAKA_COLORS.scarletRed} />
+              <Text style={styles.badgeStripText}>
+                পাড়ার সাথী · Neighbor Voice Badge Unlocked
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Elaka Trust Meter */}
+        <TrustMeter tenths={user.trustScoreTenths} />
+
+        {/* Connected 2 Nearby Neighborhoods */}
+        <View style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Connected Neighborhoods (Max 2)</Text>
+            <Pressable
+              onPress={() => router.push("/neighborhoods")}
+              style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+            >
+              <Text style={styles.manageLink}>Manage →</Text>
+            </Pressable>
+          </View>
+          <View style={styles.nbGrid}>
+            <View style={[styles.nbBox, { borderColor: ELAKA_COLORS.skyBlue }]}>
+              <Text style={styles.nbSlotLabel}>Primary · মূল এলাকা</Text>
+              <Text style={styles.nbBoxName}>{user.primaryNeighborhood?.nameEn ?? "Dhaka"}</Text>
+              <Text style={styles.nbBoxBn}>{user.primaryNeighborhood?.nameBn ?? ""}</Text>
+            </View>
+            <Pressable
+              onPress={() => router.push("/neighborhoods")}
+              style={({ pressed }) => [
+                styles.nbBox,
+                user.secondaryNeighborhood
+                  ? { borderColor: ELAKA_COLORS.scarletRed }
+                  : { borderStyle: "dashed" },
+                pressed && { opacity: 0.8 },
+              ]}
+            >
+              <Text style={styles.nbSlotLabel}>Nearby · পাশের এলাকা</Text>
+              <Text style={styles.nbBoxName}>
+                {user.secondaryNeighborhood?.nameEn ?? "+ Add Nearby"}
+              </Text>
+              <Text style={styles.nbBoxBn}>
+                {user.secondaryNeighborhood?.nameBn ?? "Within 8 km"}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Activity Tabs */}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>My Activity · আমার কার্যক্রম</Text>
+          <View style={styles.tabRow}>
+            {(
+              [
+                { id: "mine", label: "My Listings" },
+                { id: "saved", label: "Saved Items" },
+                { id: "posts", label: "Community Posts" },
+              ] as { id: ActivityTab; label: string }[]
+            ).map((t) => {
+              const active = activityTab === t.id;
+              return (
+                <Pressable
+                  key={t.id}
+                  onPress={() => setActivityTab(t.id)}
+                  style={({ pressed }) => [
+                    styles.segTab,
+                    active && styles.segTabActive,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  <Text style={[styles.segTabText, active && styles.segTabTextActive]}>
+                    {t.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {activityTab === "posts" ? (
+            myPostsQuery.isLoading ? (
+              <ActivityIndicator color={ELAKA_COLORS.skyBlue} style={{ marginVertical: 14 }} />
+            ) : (myPostsQuery.data ?? []).length === 0 ? (
+              <Text style={styles.emptyActivity}>No community posts yet.</Text>
+            ) : (
+              (myPostsQuery.data ?? []).map((p) => (
+                <Pressable
+                  key={p.id}
+                  onPress={() =>
+                    router.push({ pathname: "/post/[id]", params: { id: String(p.id) } })
+                  }
+                  style={styles.activityRow}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.activityTitle} numberOfLines={1}>
+                      {p.title}
+                    </Text>
+                    <Text style={styles.activityMeta}>
+                      {p.neighborhoodNameEn} · {p.likesCount} likes · {p.commentsCount} comments
+                    </Text>
+                  </View>
+                  <IconSymbol name="chevron.right" size={18} color={ELAKA_COLORS.muted} />
+                </Pressable>
+              ))
+            )
+          ) : myListingsQuery.isLoading || savedListingsQuery.isLoading ? (
+            <ActivityIndicator color={ELAKA_COLORS.skyBlue} style={{ marginVertical: 14 }} />
+          ) : activeListings.length === 0 ? (
+            <Text style={styles.emptyActivity}>
+              {activityTab === "mine"
+                ? "You haven't posted any items yet."
+                : "No saved items yet. Tap the heart on any item!"}
+            </Text>
+          ) : (
+            activeListings.map((item) => {
+              const img = resolveAssetUrl(item.imageUrl);
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() =>
+                    router.push({ pathname: "/listing/[id]", params: { id: String(item.id) } })
+                  }
+                  style={styles.activityRow}
+                >
+                  {img ? (
+                    <Image source={{ uri: img }} style={styles.actThumb} contentFit="cover" />
+                  ) : (
+                    <View style={[styles.actThumb, styles.actThumbFallback]}>
+                      <IconSymbol name="photo" size={16} color={ELAKA_COLORS.skyBlue} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.activityTitle} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Text style={styles.actPrice}>
+                        {formatBdt(item.priceBdt, item.isFree)}
+                      </Text>
+                      <StatusBadge status={item.status} isFree={item.isFree} />
+                    </View>
+                    <Text style={styles.activityMeta}>
+                      {item.neighborhoodNameEn} · {formatRelativeTime(item.createdAt)}
+                    </Text>
+                  </View>
+                  <IconSymbol name="chevron.right" size={18} color={ELAKA_COLORS.muted} />
+                </Pressable>
+              );
+            })
+          )}
+        </View>
+
+        {/* Policies & Google Play Data Safety Account Controls */}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Safety, Legal & Account</Text>
+
+          <Pressable
+            onPress={() => router.push("/legal")}
+            style={({ pressed }) => [styles.menuRow, pressed && { opacity: 0.75 }]}
+          >
+            <IconSymbol name="doc.text.fill" size={20} color={ELAKA_COLORS.skyBlue} />
+            <Text style={styles.menuText}>Privacy Policy, Terms & Meetup Safety</Text>
+            <IconSymbol name="chevron.right" size={18} color={ELAKA_COLORS.muted} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setDeleteModalOpen(true)}
+            style={({ pressed }) => [
+              styles.menuRow,
+              { borderBottomWidth: 0 },
+              pressed && { opacity: 0.75 },
+            ]}
+          >
+            <IconSymbol name="trash" size={20} color={ELAKA_COLORS.scarletRed} />
+            <Text style={[styles.menuText, { color: ELAKA_COLORS.scarletRed }]}>
+              Delete Account & Unbind This Device
+            </Text>
+            <IconSymbol name="chevron.right" size={18} color={ELAKA_COLORS.scarletRed} />
+          </Pressable>
+        </View>
+      </ScrollView>
+
+      <ConfirmModal
+        visible={deleteModalOpen}
+        title="Delete Elaka Account?"
+        message="This permanently removes your profile, listings, saved items, community posts, and chats, and releases your phone number binding from this device."
+        confirmLabel="Delete Account"
+        destructive
+        loading={deleteAccountMutation.isPending}
+        onCancel={() => setDeleteModalOpen(false)}
+        onConfirm={handleDeleteAccount}
+      />
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    padding: 16,
+    gap: 14,
+    paddingBottom: 40,
+  },
+  profileCard: {
+    backgroundColor: ELAKA_COLORS.cardWhite,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: ELAKA_COLORS.border,
+    gap: 12,
+  },
+  profileRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+  },
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  displayName: {
+    fontSize: 19,
+    fontWeight: "900",
+    color: ELAKA_COLORS.ink,
+  },
+  editLink: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: ELAKA_COLORS.skyBlueDark,
+  },
+  editNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  nameInput: {
+    flex: 1,
+    height: 38,
+    borderWidth: 1,
+    borderColor: ELAKA_COLORS.skyBlue,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    fontSize: 14,
+    color: ELAKA_COLORS.ink,
+  },
+  saveMiniBtn: {
+    backgroundColor: ELAKA_COLORS.skyBlue,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 9,
+  },
+  saveMiniText: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontWeight: "800",
+  },
+  verifiedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  phoneText: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: ELAKA_COLORS.inkSecondary,
+  },
+  deviceBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: ELAKA_COLORS.skyBlueSoft,
+    alignSelf: "flex-start",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  deviceBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: ELAKA_COLORS.skyBlueDark,
+  },
+  badgeStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: ELAKA_COLORS.scarletRedSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  badgeStripText: {
+    fontSize: 12.5,
+    fontWeight: "800",
+    color: ELAKA_COLORS.scarletRedDark,
+  },
+  sectionCard: {
+    backgroundColor: ELAKA_COLORS.cardWhite,
+    borderRadius: 16,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: ELAKA_COLORS.border,
+    gap: 10,
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  sectionTitle: {
+    fontSize: 15.5,
+    fontWeight: "800",
+    color: ELAKA_COLORS.ink,
+  },
+  manageLink: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: ELAKA_COLORS.skyBlue,
+  },
+  nbGrid: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  nbBox: {
+    flex: 1,
+    borderWidth: 1.5,
+    borderColor: ELAKA_COLORS.border,
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: ELAKA_COLORS.cloudWhite,
+    gap: 2,
+  },
+  nbSlotLabel: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: ELAKA_COLORS.muted,
+  },
+  nbBoxName: {
+    fontSize: 14.5,
+    fontWeight: "800",
+    color: ELAKA_COLORS.ink,
+    marginTop: 2,
+  },
+  nbBoxBn: {
+    fontSize: 12,
+    color: ELAKA_COLORS.skyBlueDark,
+    fontWeight: "600",
+  },
+  tabRow: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  segTab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: ELAKA_COLORS.cloudWhite,
+    alignItems: "center",
+  },
+  segTabActive: {
+    backgroundColor: ELAKA_COLORS.skyBlue,
+  },
+  segTabText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: ELAKA_COLORS.inkSecondary,
+  },
+  segTabTextActive: {
+    color: "#FFFFFF",
+  },
+  emptyActivity: {
+    fontSize: 13,
+    color: ELAKA_COLORS.muted,
+    textAlign: "center",
+    paddingVertical: 14,
+  },
+  activityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: ELAKA_COLORS.border,
+  },
+  actThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+  },
+  actThumbFallback: {
+    backgroundColor: ELAKA_COLORS.skyBlueSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  activityTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: ELAKA_COLORS.ink,
+  },
+  actPrice: {
+    fontSize: 13.5,
+    fontWeight: "800",
+    color: ELAKA_COLORS.ink,
+  },
+  activityMeta: {
+    fontSize: 11.5,
+    color: ELAKA_COLORS.muted,
+  },
+  menuRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: ELAKA_COLORS.border,
+  },
+  menuText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "700",
+    color: ELAKA_COLORS.inkSecondary,
+  },
+});
