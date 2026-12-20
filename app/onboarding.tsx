@@ -26,7 +26,17 @@ type Step = "phone" | "otp" | "neighborhoods";
 
 export default function OnboardingScreen() {
   const router = useRouter();
-  const { deviceId, deviceBound, boundMaskedPhone, setVerifiedSession } = useElaka();
+  const {
+    deviceId,
+    deviceBound,
+    boundMaskedPhone,
+    setVerifiedSession,
+    liveCoords,
+    isLocating,
+    locationError,
+    requestLiveLocation,
+  } = useElaka();
+  const [gpsStatusMsg, setGpsStatusMsg] = useState<string | null>(null);
 
   const [step, setStep] = useState<Step>("phone");
   const [phoneInput, setPhoneInput] = useState("");
@@ -52,6 +62,35 @@ export default function OnboardingScreen() {
 
   const requestOtpMutation = trpc.elaka.auth.requestOtp.useMutation();
   const verifyOtpMutation = trpc.elaka.auth.verifyOtpAndBind.useMutation();
+  const utils = trpc.useUtils();
+
+  const handleDetectMyLocation = async () => {
+    setErrorMsg(null);
+    setGpsStatusMsg(null);
+    const coords = await requestLiveLocation();
+    if (!coords) {
+      setErrorMsg(
+        locationError ||
+          "Could not read your GPS location. Please allow location permission or pick your area below.",
+      );
+      return;
+    }
+    try {
+      const detected = await utils.elaka.neighborhoods.nearest.fetch({
+        lat: coords.lat,
+        lng: coords.lng,
+      });
+      if (detected.nearest) {
+        setPrimaryId(detected.nearest.id);
+        setSecondaryId(detected.within8km[0]?.id ?? null);
+        setGpsStatusMsg(
+          `Detected: ${detected.detectedAreaLabel} · Nearest area: ${detected.nearest.nameEn}`,
+        );
+      }
+    } catch {
+      setGpsStatusMsg(`GPS active (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`);
+    }
+  };
 
   const selectedPrimary = useMemo(
     () => (neighborhoodsQuery.data ?? []).find((n) => n.id === primaryId) ?? null,
@@ -332,6 +371,33 @@ export default function OnboardingScreen() {
               <Text style={styles.cardSub}>
                 প্রথমে আপনার মূল এলাকা নির্বাচন করুন, এরপর {MAX_SECONDARY_NEIGHBORHOOD_KM} কি.মি.-এর মধ্যে আরও ১টি পাশের এলাকা যুক্ত করতে পারবেন।
               </Text>
+
+              {/* Live GPS Auto-Detect Button */}
+              <Pressable
+                onPress={handleDetectMyLocation}
+                disabled={isLocating}
+                style={({ pressed }) => [styles.gpsDetectBtn, pressed && { opacity: 0.85 }]}
+              >
+                {isLocating ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <IconSymbol name="location.fill" size={18} color="#FFFFFF" />
+                )}
+                <Text style={styles.gpsDetectText}>
+                  {isLocating
+                    ? "Detecting Your Live Location..."
+                    : liveCoords
+                      ? "Refresh My Live GPS Location"
+                      : "Use My Current Location (GPS)"}
+                </Text>
+              </Pressable>
+
+              {gpsStatusMsg ? (
+                <View style={styles.gpsDetectedBanner}>
+                  <IconSymbol name="checkmark.seal.fill" size={16} color="#16A34A" />
+                  <Text style={styles.gpsDetectedText}>{gpsStatusMsg}</Text>
+                </View>
+              ) : null}
 
               {/* Selected Summary Chips */}
               <View style={styles.selectedSummaryRow}>
@@ -802,6 +868,35 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
     color: ELAKA_COLORS.skyBlueDark,
+  },
+  gpsDetectBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: ELAKA_COLORS.skyBlue,
+  },
+  gpsDetectText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  gpsDetectedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#DCFCE7",
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  gpsDetectedText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#15803D",
   },
   legalFooter: {
     paddingHorizontal: 12,

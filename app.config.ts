@@ -44,6 +44,7 @@ const publicRuntime = {
     process.env.EXPO_PUBLIC_APP_ID ??
     "",
   apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? "",
+  googleMapsApiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? "",
 };
 
 const config: ExpoConfig = {
@@ -61,7 +62,7 @@ const config: ExpoConfig = {
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSLocationWhenInUseUsageDescription:
-        "Elaka uses your approximate neighborhood location to connect you with up to two nearby Bangladeshi neighborhoods.",
+        "Elaka uses your current location to show nearby places on Google Maps and connect you with up to two nearby neighborhoods.",
     },
   },
   android: {
@@ -74,7 +75,11 @@ const config: ExpoConfig = {
     },
     predictiveBackGestureEnabled: false,
     package: env.androidPackage,
-    permissions: ["POST_NOTIFICATIONS", "ACCESS_COARSE_LOCATION"],
+    permissions: [
+      "POST_NOTIFICATIONS",
+      "ACCESS_COARSE_LOCATION",
+      "ACCESS_FINE_LOCATION",
+    ],
     intentFilters: [
       {
         action: "VIEW",
@@ -97,6 +102,13 @@ const config: ExpoConfig = {
   plugins: [
     "expo-asset",
     "expo-router",
+    [
+      "expo-location",
+      {
+        locationWhenInUsePermission:
+          "Allow Elaka to use your current location to show nearby places on Google Maps and detect your neighborhood.",
+      },
+    ],
     [
       "expo-audio",
       {

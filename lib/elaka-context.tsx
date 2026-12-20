@@ -4,6 +4,12 @@ import {
   getOrCreateDeviceId,
   saveElakaSessionToken,
 } from "@/lib/elaka-device";
+import {
+  checkLocationPermission,
+  requestAndFetchLiveLocation,
+  type LiveCoordinates,
+  type LocationPermissionState,
+} from "@/lib/elaka-location";
 import { trpc } from "@/lib/trpc";
 
 export type HydratedNeighborhood = {
@@ -41,6 +47,11 @@ type ElakaContextValue = {
   deviceBound: boolean;
   boundMaskedPhone: string | null;
   isReady: boolean;
+  liveCoords: LiveCoordinates | null;
+  locationPermission: LocationPermissionState;
+  isLocating: boolean;
+  locationError: string | null;
+  requestLiveLocation: () => Promise<LiveCoordinates | null>;
   setVerifiedSession: (token: string, profile: ElakaUserProfile) => Promise<void>;
   updateLocalUser: (profile: ElakaUserProfile) => void;
   refreshSession: () => Promise<void>;
@@ -54,14 +65,40 @@ export function ElakaProvider({ children }: { children: React.ReactNode }) {
   const [overrideUser, setOverrideUser] = useState<ElakaUserProfile | null>(null);
   const [hasExplicitlyCleared, setHasExplicitlyCleared] = useState(false);
 
+  const [liveCoords, setLiveCoords] = useState<LiveCoordinates | null>(null);
+  const [locationPermission, setLocationPermission] =
+    useState<LocationPermissionState>("undetermined");
+  const [isLocating, setIsLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+
   useEffect(() => {
     let mounted = true;
     getOrCreateDeviceId().then((id) => {
       if (mounted) setDeviceId(id);
     });
+    checkLocationPermission().then((perm) => {
+      if (mounted) setLocationPermission(perm);
+    });
     return () => {
       mounted = false;
     };
+  }, []);
+
+  const requestLiveLocation = useCallback(async (): Promise<LiveCoordinates | null> => {
+    setIsLocating(true);
+    setLocationError(null);
+    try {
+      const res = await requestAndFetchLiveLocation();
+      setLocationPermission(res.permission);
+      if (res.ok) {
+        setLiveCoords(res.coords);
+        return res.coords;
+      }
+      setLocationError(res.error);
+      return null;
+    } finally {
+      setIsLocating(false);
+    }
   }, []);
 
   const utils = trpc.useUtils();
@@ -118,6 +155,11 @@ export function ElakaProvider({ children }: { children: React.ReactNode }) {
           ? null
           : (user?.maskedPhone ?? statusQuery.data?.boundMaskedPhone ?? null),
         isReady,
+        liveCoords,
+        locationPermission,
+        isLocating,
+        locationError,
+        requestLiveLocation,
         setVerifiedSession,
         updateLocalUser,
         refreshSession,

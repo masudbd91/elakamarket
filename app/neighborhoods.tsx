@@ -21,7 +21,16 @@ import {
 
 export default function ManageNeighborhoodsScreen() {
   const router = useRouter();
-  const { user, updateLocalUser } = useElaka();
+  const {
+    user,
+    updateLocalUser,
+    liveCoords,
+    isLocating,
+    locationError,
+    requestLiveLocation,
+  } = useElaka();
+  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const utils = trpc.useUtils();
 
   const [primaryId, setPrimaryId] = useState<number>(user?.primaryNeighborhoodId ?? 1);
   const [secondaryId, setSecondaryId] = useState<number | null>(
@@ -58,6 +67,39 @@ export default function ManageNeighborhoodsScreen() {
 
   if (!user) return null;
 
+  const handleDetectGps = async () => {
+    setErrorMsg(null);
+    setGpsNotice(null);
+    const coords = await requestLiveLocation();
+    if (!coords) {
+      setErrorMsg(
+        locationError ||
+          "Location permission is needed to detect your current neighborhood automatically.",
+      );
+      return;
+    }
+    try {
+      const res = await utils.elaka.neighborhoods.nearest.fetch({
+        lat: coords.lat,
+        lng: coords.lng,
+      });
+      if (res.nearest) {
+        setPrimaryId(res.nearest.id);
+        const nextSecondary = res.within8km[0]?.id ?? null;
+        setSecondaryId(nextSecondary);
+        setActiveScope(nextSecondary ? "both" : "primary");
+        setPickingPrimary(false);
+        setGpsNotice(
+          `Live GPS: ${res.detectedAreaLabel} → Matched ${res.nearest.nameEn}${
+            res.within8km[0] ? ` + ${res.within8km[0].nameEn}` : ""
+          }`,
+        );
+      }
+    } catch {
+      setGpsNotice(`GPS updated (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`);
+    }
+  };
+
   const handleSave = async () => {
     setErrorMsg(null);
     try {
@@ -92,6 +134,32 @@ export default function ManageNeighborhoodsScreen() {
             {MAX_SECONDARY_NEIGHBORHOOD_KM} km so deals stay truly local.
           </Text>
         </View>
+
+        <Pressable
+          onPress={handleDetectGps}
+          disabled={isLocating}
+          style={({ pressed }) => [styles.gpsBtn, pressed && { opacity: 0.85 }]}
+        >
+          {isLocating ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <IconSymbol name="location.fill" size={18} color="#FFFFFF" />
+          )}
+          <Text style={styles.gpsBtnText}>
+            {isLocating
+              ? "Detecting Live GPS..."
+              : liveCoords
+                ? "Update From My Current GPS Location"
+                : "Detect My Current Location (GPS)"}
+          </Text>
+        </Pressable>
+
+        {gpsNotice ? (
+          <View style={styles.gpsSuccessBox}>
+            <IconSymbol name="checkmark.seal.fill" size={16} color="#16A34A" />
+            <Text style={styles.gpsSuccessText}>{gpsNotice}</Text>
+          </View>
+        ) : null}
 
         {errorMsg ? (
           <View style={styles.errorBox}>
@@ -464,5 +532,33 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 15.5,
     fontWeight: "800",
+  },
+  gpsBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    height: 48,
+    borderRadius: 13,
+    backgroundColor: ELAKA_COLORS.scarletRed,
+  },
+  gpsBtnText: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontWeight: "800",
+  },
+  gpsSuccessBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#DCFCE7",
+    borderRadius: 12,
+    padding: 11,
+  },
+  gpsSuccessText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#15803D",
   },
 });

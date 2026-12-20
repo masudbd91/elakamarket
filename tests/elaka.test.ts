@@ -207,6 +207,38 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
       });
       expect(commentRes.unlockedFirstBadge).toBe(true);
 
+      // 8b. Live GPS nearest neighborhood & Google Maps nearby discovery
+      const nearest = await publicCaller.elaka.neighborhoods.nearest({
+        lat: 23.7465,
+        lng: 90.376,
+        skipExternalGeocode: true,
+      });
+      expect(nearest.nearest?.slug).toBe("dhanmondi");
+      expect(nearest.isInBangladesh).toBe(true);
+      expect(nearest.within8km.length).toBeGreaterThan(0);
+
+      const discovered = await authedCaller.elaka.places.discoverNearby({
+        lat: 23.7465,
+        lng: 90.376,
+        useLiveCoords: true,
+        skipExternalFetch: true,
+      });
+      expect(discovered.mode).toBe("live");
+      expect(discovered.originLat).toBeCloseTo(23.7465, 3);
+      expect(discovered.places.length).toBeGreaterThan(0);
+
+      const createdSpot = await authedCaller.elaka.places.create({
+        name: "GPS Verified Cha Stall",
+        category: "tea_snacks",
+        address: "Dhanmondi 27 Corner",
+        openHours: "7:00 AM – 11:00 PM",
+        description: "Fresh ginger tea pinned via live GPS coordinates.",
+        neighborhoodId: dhanmondi.id,
+        lat: 23.7512,
+        lng: 90.3741,
+      });
+      expect(createdSpot.id).toBeGreaterThan(0);
+
       // 9. Self-service Account Deletion unbinds the device
       const del = await authedCaller.elaka.auth.deleteAccount();
       expect(del.deleted).toBe(true);

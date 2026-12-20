@@ -28,6 +28,11 @@ import {
 import { publicProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { ensureElakaSeeded } from "./seed";
+import {
+  fetchLiveNearbyPlaces,
+  getBrowserGoogleMapsJsUrl,
+  reverseGeocodeAreaLabel,
+} from "./nearby-discovery";
 import { storagePut } from "./storage";
 
 const elakaProtectedProcedure = publicProcedure.use(async ({ ctx, next }) => {
@@ -478,6 +483,53 @@ export const elakaRouter = router({
           })
           .filter((n) => n.eligible)
           .sort((a, b) => a.distanceKm - b.distanceKm);
+      }),
+
+    nearest: publicProcedure
+      .input(
+        z.object({
+          lat: z.number().min(-90).max(90),
+          lng: z.number().min(-180).max(180),
+          skipExternalGeocode: z.boolean().optional(),
+        }),
+      )
+      .query(async ({ input }) => {
+        const db = await requireDb();
+        const rows = await db.select().from(neighborhoods);
+        const ranked = rows
+          .map((n) => ({
+            ...n,
+            distanceKm: haversineDistanceKm(input.lat, input.lng, n.lat, n.lng),
+          }))
+          .sort((a, b) => a.distanceKm - b.distanceKm);
+
+        const nearest = ranked[0] ?? null;
+        const isInBangladesh =
+          input.lat >= 20.5 && input.lat <= 26.7 && input.lng >= 88.0 && input.lng <= 92.8;
+        const within8km = nearest
+          ? ranked
+              .filter((n) => n.id !== nearest.id)
+              .filter(
+                (n) =>
+                  haversineDistanceKm(nearest.lat, nearest.lng, n.lat, n.lng) <=
+                  MAX_SECONDARY_NEIGHBORHOOD_KM,
+              )
+          : [];
+
+        const detectedAreaLabel = input.skipExternalGeocode
+          ? null
+          : await reverseGeocodeAreaLabel(input.lat, input.lng);
+
+        return {
+          nearest,
+          within8km,
+          isInBangladesh,
+          detectedAreaLabel:
+            detectedAreaLabel ??
+            (nearest && nearest.distanceKm <= 15
+              ? `${nearest.nameEn}, ${nearest.city}`
+              : `${input.lat.toFixed(4)}, ${input.lng.toFixed(4)}`),
+        };
       }),
 
     update: elakaProtectedProcedure
@@ -1124,12 +1176,18 @@ export const elakaRouter = router({
   }),
 
   places: router({
+    mapConfig: publicProcedure.query(() => ({
+      jsApiUrl: getBrowserGoogleMapsJsUrl(),
+    })),
+
     list: elakaProtectedProcedure
       .input(
         z
           .object({
             scope: z.enum(["primary", "secondary", "both"]).optional(),
             category: z.string().optional(),
+            userLat: z.number().min(-90).max(90).optional(),
+            userLng: z.number().min(-180).max(180).optional(),
           })
           .optional(),
       )
@@ -1138,6 +1196,8 @@ export const elakaRouter = router({
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
         const originNb = nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
+        const refLat = input?.userLat ?? originNb.lat;
+        const refLng = input?.userLng ?? originNb.lng;
         const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input?.scope);
 
         let rows = await db.select().from(localPlaces);
@@ -1151,15 +1211,140 @@ export const elakaRouter = router({
         return rows
           .map((p) => {
             const nb = nbMap.get(p.neighborhoodId);
-            const distanceKm = haversineDistanceKm(originNb.lat, originNb.lng, p.lat, p.lng);
+            const distanceKm = haversineDistanceKm(refLat, refLng, p.lat, p.lng);
             return {
               ...p,
               neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
               neighborhoodNameBn: nb?.nameBn ?? "ঢাকা",
               distanceKm,
+              source: "elaka_spot" as const,
             };
           })
           .sort((a, b) => a.distanceKm - b.distanceKm);
+      }),
+
+    discoverNearby: elakaProtectedProcedure
+      .input(
+        z.object({
+          lat: z.number().min(-90).max(90).optional(),
+          lng: z.number().min(-180).max(180).optional(),
+          useLiveCoords: z.boolean().default(true),
+          scope: z.enum(["primary", "secondary", "both"]).optional(),
+          category: z.string().optional(),
+          skipExternalFetch: z.boolean().optional(),
+        }),
+      )
+      .query(async ({ ctx, input }) => {
+        const db = await requireDb();
+        const allNb = await db.select().from(neighborhoods);
+        const nbMap = new Map(allNb.map((n) => [n.id, n]));
+        const originNb = nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
+        const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input.scope);
+
+        const hasLive =
+          input.useLiveCoords && typeof input.lat === "number" && typeof input.lng === "number";
+        const originLat = hasLive ? input.lat! : originNb.lat;
+        const originLng = hasLive ? input.lng! : originNb.lng;
+
+        const detectedAreaLabel =
+          hasLive && !input.skipExternalFetch
+            ? await reverseGeocodeAreaLabel(originLat, originLng)
+            : null;
+
+        const dbRows = await db.select().from(localPlaces);
+        const elakaSpots = dbRows
+          .map((p) => {
+            const nb = nbMap.get(p.neighborhoodId);
+            const distanceKm = haversineDistanceKm(originLat, originLng, p.lat, p.lng);
+            return {
+              id: `elaka_${p.id}`,
+              dbId: p.id,
+              name: p.name,
+              category: p.category,
+              address: p.address,
+              openHours: p.openHours,
+              phoneHint: p.phoneHint,
+              description: p.description,
+              lat: p.lat,
+              lng: p.lng,
+              distanceKm,
+              ratingTenths: p.ratingTenths,
+              reviewsCount: p.reviewsCount,
+              neighborhoodId: p.neighborhoodId,
+              neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
+              neighborhoodNameBn: nb?.nameBn ?? "ঢাকা",
+              source: "elaka_spot" as const,
+            };
+          })
+          .filter((p) => (hasLive ? p.distanceKm <= 12 : targetIds.includes(p.neighborhoodId)));
+
+        const liveSpots =
+          hasLive && !input.skipExternalFetch
+            ? (await fetchLiveNearbyPlaces(originLat, originLng, detectedAreaLabel)).map((p) => ({
+                id: p.externalId,
+                dbId: null as number | null,
+                name: p.name,
+                category: p.category,
+                address: p.address,
+                openHours: p.openHours,
+                phoneHint: p.phoneHint,
+                description: p.description,
+                lat: p.lat,
+                lng: p.lng,
+                distanceKm: p.distanceKm,
+                ratingTenths: p.ratingTenths,
+                reviewsCount: p.reviewsCount,
+                neighborhoodId: ctx.elakaUser.primaryNeighborhoodId,
+                neighborhoodNameEn: p.neighborhoodNameEn,
+                neighborhoodNameBn: p.neighborhoodNameBn,
+                source: "live_map" as const,
+              }))
+            : [];
+
+        // If live mode has neither local OSM results nor close Elaka spots, include all Elaka spots clearly sorted by distance
+        let combined = [...elakaSpots, ...liveSpots];
+        if (combined.length === 0) {
+          combined = dbRows.map((p) => {
+            const nb = nbMap.get(p.neighborhoodId);
+            return {
+              id: `elaka_${p.id}`,
+              dbId: p.id,
+              name: p.name,
+              category: p.category,
+              address: p.address,
+              openHours: p.openHours,
+              phoneHint: p.phoneHint,
+              description: p.description,
+              lat: p.lat,
+              lng: p.lng,
+              distanceKm: haversineDistanceKm(originLat, originLng, p.lat, p.lng),
+              ratingTenths: p.ratingTenths,
+              reviewsCount: p.reviewsCount,
+              neighborhoodId: p.neighborhoodId,
+              neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
+              neighborhoodNameBn: nb?.nameBn ?? "ঢাকা",
+              source: "elaka_spot" as const,
+            };
+          });
+        }
+
+        if (input.category && input.category !== "all") {
+          combined = combined.filter((p) => p.category === input.category);
+        }
+
+        combined.sort((a, b) => a.distanceKm - b.distanceKm);
+
+        return {
+          mode: hasLive ? ("live" as const) : ("saved" as const),
+          originLat,
+          originLng,
+          detectedAreaLabel:
+            detectedAreaLabel ??
+            (hasLive
+              ? `Live GPS (${originLat.toFixed(4)}, ${originLng.toFixed(4)})`
+              : `${originNb.nameEn}, ${originNb.city}`),
+          places: combined,
+        };
       }),
 
     create: elakaProtectedProcedure
@@ -1172,6 +1357,8 @@ export const elakaRouter = router({
           phoneHint: z.string().trim().max(40).optional(),
           description: z.string().trim().min(6).max(800),
           neighborhoodId: z.number().int().positive(),
+          lat: z.number().min(-90).max(90).optional(),
+          lng: z.number().min(-180).max(180).optional(),
         }),
       )
       .mutation(async ({ ctx, input }) => {
@@ -1189,6 +1376,8 @@ export const elakaRouter = router({
         // Offset slightly around neighborhood centroid so map pins separate cleanly
         const jitterLat = (Math.random() - 0.5) * 0.008;
         const jitterLng = (Math.random() - 0.5) * 0.008;
+        const finalLat = typeof input.lat === "number" ? input.lat : nb.lat + jitterLat;
+        const finalLng = typeof input.lng === "number" ? input.lng : nb.lng + jitterLng;
 
         const [inserted] = await db
           .insert(localPlaces)
@@ -1201,8 +1390,8 @@ export const elakaRouter = router({
             openHours: input.openHours,
             phoneHint: input.phoneHint || null,
             description: input.description,
-            lat: nb.lat + jitterLat,
-            lng: nb.lng + jitterLng,
+            lat: finalLat,
+            lng: finalLng,
             ratingTenths: 48,
             reviewsCount: 1,
           })

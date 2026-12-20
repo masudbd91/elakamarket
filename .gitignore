@@ -65,3 +65,6 @@ Thumbs.db
 
 # Webdev artifacts (checkpoint zips, migrations, etc.)
 .webdev/
+
+# Local marketing video renders & contact sheets
+marketing/

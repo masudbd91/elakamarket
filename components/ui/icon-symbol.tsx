@@ -40,6 +40,10 @@ const MAPPING = {
   "hand.thumbsup.fill": "thumb-up",
   "eye.fill": "visibility",
   "exclamationmark.triangle.fill": "warning",
+  "location.fill": "my-location",
+  "arrow.triangle.turn.up.right.diamond.fill": "directions",
+  "safari.fill": "explore",
+  "arrow.clockwise": "refresh",
 } satisfies IconMapping;
 
 export function IconSymbol({
