@@ -135,6 +135,45 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
         }),
       ).rejects.toThrow(/already verified on another device/i);
 
+      // 5b. Allow returning user to Log In after uninstall/reinstall via OTP transfer (revokes old device)
+      const transferOtp = await publicCaller.elaka.auth.requestOtp({
+        phone: "01799-887766",
+        deviceId: deviceB,
+        allowDeviceTransfer: true,
+      });
+      expect(transferOtp.ok).toBe(true);
+      expect(transferOtp.isDeviceTransfer).toBe(true);
+      expect(transferOtp.isExistingAccount).toBe(true);
+
+      const transferred = await publicCaller.elaka.auth.verifyOtpAndBind({
+        phone: "01799-887766",
+        deviceId: deviceB,
+        code: transferOtp.previewCode!,
+        allowDeviceTransfer: true,
+      });
+      expect(transferred.user.id).toBe(verified.user.id);
+      expect(transferred.user.deviceId).toBe(deviceB);
+      expect(transferred.user.displayName).toBe("Masud Tester");
+
+      // Old deviceA is no longer bound once transferred to deviceB
+      const oldDeviceStatus = await publicCaller.elaka.auth.deviceStatus({
+        deviceId: deviceA,
+      });
+      expect(oldDeviceStatus.deviceBound).toBe(false);
+
+      // Re-bind back to deviceA via transfer so remaining assertions match deviceA
+      const backOtp = await publicCaller.elaka.auth.requestOtp({
+        phone: "01799-887766",
+        deviceId: deviceA,
+        allowDeviceTransfer: true,
+      });
+      await publicCaller.elaka.auth.verifyOtpAndBind({
+        phone: "01799-887766",
+        deviceId: deviceA,
+        code: backOtp.previewCode!,
+        allowDeviceTransfer: true,
+      });
+
       // Create authenticated caller using the verified user record
       const authedCaller = createTestCaller({
         elakaUser: {

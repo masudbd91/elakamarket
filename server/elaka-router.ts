@@ -181,6 +181,7 @@ export const elakaRouter = router({
         z.object({
           phone: z.string().min(8).max(32),
           deviceId: z.string().min(8).max(128),
+          allowDeviceTransfer: z.boolean().optional(),
         }),
       )
       .mutation(async ({ input }) => {
@@ -211,16 +212,20 @@ export const elakaRouter = router({
           .where(eq(elakaUsers.phone, normalized.e164))
           .limit(1);
 
-        if (existingByPhone.length > 0 && existingByPhone[0]!.deviceId !== input.deviceId) {
+        const isDeviceTransfer =
+          existingByPhone.length > 0 && existingByPhone[0]!.deviceId !== input.deviceId;
+
+        if (isDeviceTransfer && !input.allowDeviceTransfer) {
           throw new TRPCError({
             code: "CONFLICT",
             message:
-              "This phone number is already verified on another device. Elaka binds each number to one device at a time.",
+              "This phone number is already verified on another device. Switch to Log In to verify via OTP and move your account to this device.",
           });
         }
 
         const isReturningSameDevice =
           existingByDevice.length > 0 && existingByDevice[0]!.phone === normalized.e164;
+        const isExistingAccount = isReturningSameDevice || isDeviceTransfer;
 
         const code = String(crypto.randomInt(100000, 999999));
         const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
@@ -240,6 +245,8 @@ export const elakaRouter = router({
           localPhone: normalized.local,
           maskedPhone: normalized.masked,
           isReturningSameDevice,
+          isExistingAccount,
+          isDeviceTransfer,
           deliveryMode: dispatch.deliveryMode,
           previewCode: dispatch.previewCode,
         };
@@ -251,6 +258,7 @@ export const elakaRouter = router({
           phone: z.string().min(8).max(32),
           deviceId: z.string().min(8).max(128),
           code: z.string().length(6),
+          allowDeviceTransfer: z.boolean().optional(),
           displayName: z.string().trim().min(2).max(60).optional(),
           primaryNeighborhoodId: z.number().int().positive().optional(),
           secondaryNeighborhoodId: z.number().int().positive().nullable().optional(),
@@ -306,10 +314,14 @@ export const elakaRouter = router({
           .where(eq(elakaUsers.phone, normalized.e164))
           .limit(1);
 
-        if (existingByPhone.length > 0 && existingByPhone[0]!.deviceId !== input.deviceId) {
+        const isDeviceTransfer =
+          existingByPhone.length > 0 && existingByPhone[0]!.deviceId !== input.deviceId;
+
+        if (isDeviceTransfer && !input.allowDeviceTransfer) {
           throw new TRPCError({
             code: "CONFLICT",
-            message: "This phone number is already verified on another device.",
+            message:
+              "This phone number is already verified on another device. Use Log In to move your account to this device.",
           });
         }
 
@@ -320,6 +332,18 @@ export const elakaRouter = router({
 
         if (existingByDevice.length > 0) {
           userRecord = existingByDevice[0]!;
+        } else if (isDeviceTransfer && existingByPhone.length > 0) {
+          // Transfer single-device lock to this newly verified device & revoke all old device sessions
+          const existingUser = existingByPhone[0]!;
+          await db.delete(elakaSessions).where(eq(elakaSessions.userId, existingUser.id));
+          await db
+            .update(elakaUsers)
+            .set({ deviceId: input.deviceId })
+            .where(eq(elakaUsers.id, existingUser.id));
+          userRecord = {
+            ...existingUser,
+            deviceId: input.deviceId,
+          };
         } else {
           const primaryId = input.primaryNeighborhoodId ?? allNb[0]!.id;
           const primaryNb = nbMap.get(primaryId);

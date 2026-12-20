@@ -23,6 +23,7 @@ import {
 } from "@/shared/elaka";
 
 type Step = "phone" | "otp" | "neighborhoods";
+type AuthMode = "signup" | "login";
 
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -38,12 +39,15 @@ export default function OnboardingScreen() {
   } = useElaka();
   const [gpsStatusMsg, setGpsStatusMsg] = useState<string | null>(null);
 
+  const [authMode, setAuthMode] = useState<AuthMode>("signup");
   const [step, setStep] = useState<Step>("phone");
   const [phoneInput, setPhoneInput] = useState("");
   const [normalizedPhone, setNormalizedPhone] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [previewCode, setPreviewCode] = useState<string | null>(null);
-  const [isReturningSameDevice, setIsReturningSameDevice] = useState(false);
+  const [isExistingAccount, setIsExistingAccount] = useState(false);
+  const [isDeviceTransfer, setIsDeviceTransfer] = useState(false);
+  const [showTransferPrompt, setShowTransferPrompt] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [nbSearch, setNbSearch] = useState("");
   const [primaryId, setPrimaryId] = useState<number | null>(null);
@@ -98,20 +102,32 @@ export default function OnboardingScreen() {
   );
 
   const handleRequestOtp = async () => {
+    await requestOtpWithMode(authMode === "login");
+  };
+
+  const requestOtpWithMode = async (allowTransfer: boolean) => {
     if (!deviceId) return;
     setErrorMsg(null);
+    setShowTransferPrompt(false);
     try {
       const res = await requestOtpMutation.mutateAsync({
         phone: phoneInput.trim(),
         deviceId,
+        allowDeviceTransfer: allowTransfer,
       });
       setNormalizedPhone(res.phone);
-      setIsReturningSameDevice(res.isReturningSameDevice);
+      setIsExistingAccount(Boolean(res.isExistingAccount || res.isReturningSameDevice));
+      setIsDeviceTransfer(Boolean(res.isDeviceTransfer));
       setPreviewCode(res.previewCode ?? null);
       setOtpCode("");
       setStep("otp");
     } catch (err: any) {
-      setErrorMsg(err?.message || "Could not send verification code. Please check your number.");
+      const msg =
+        err?.message || "Could not send verification code. Please check your number.";
+      setErrorMsg(msg);
+      if (!allowTransfer && /already verified on another device/i.test(msg)) {
+        setShowTransferPrompt(true);
+      }
     }
   };
 
@@ -122,7 +138,7 @@ export default function OnboardingScreen() {
       return;
     }
 
-    if (isReturningSameDevice) {
+    if (isExistingAccount) {
       await handleFinishVerification();
       return;
     }
@@ -137,7 +153,7 @@ export default function OnboardingScreen() {
   const handleFinishVerification = async () => {
     if (!deviceId) return;
     setErrorMsg(null);
-    if (!isReturningSameDevice && !primaryId) {
+    if (!isExistingAccount && !primaryId) {
       setErrorMsg("Please select your primary neighborhood first.");
       return;
     }
@@ -146,6 +162,7 @@ export default function OnboardingScreen() {
         phone: normalizedPhone || phoneInput.trim(),
         deviceId,
         code: otpCode.trim(),
+        allowDeviceTransfer: isDeviceTransfer || authMode === "login",
         displayName: displayName.trim() || undefined,
         primaryNeighborhoodId: primaryId ?? undefined,
         secondaryNeighborhoodId: secondaryId,
@@ -227,12 +244,88 @@ export default function OnboardingScreen() {
             </View>
           ) : null}
 
+          {showTransferPrompt && step === "phone" ? (
+            <View style={styles.transferPromptBox}>
+              <Text style={styles.transferPromptTitle}>
+                Reinstalled Elaka or switched phones?
+              </Text>
+              <Text style={styles.transferPromptSub}>
+                Verify your OTP to log back into your account on this device. Your previous install will be signed out automatically.
+              </Text>
+              <Pressable
+                onPress={() => {
+                  setAuthMode("login");
+                  requestOtpWithMode(true);
+                }}
+                disabled={requestOtpMutation.isPending}
+                style={({ pressed }) => [
+                  styles.transferPromptBtn,
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <Text style={styles.transferPromptBtnText}>
+                  Log In & Move Account Here · এখানে লগইন করুন
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {/* STEP 1: PHONE ENTRY */}
           {step === "phone" && (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Verify Your Phone Number</Text>
+              {/* New Account vs Log In Switcher */}
+              <View style={styles.modeSwitcher}>
+                <Pressable
+                  onPress={() => {
+                    setAuthMode("signup");
+                    setErrorMsg(null);
+                    setShowTransferPrompt(false);
+                  }}
+                  style={[
+                    styles.modeTab,
+                    authMode === "signup" && styles.modeTabActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.modeTabText,
+                      authMode === "signup" && styles.modeTabTextActive,
+                    ]}
+                  >
+                    New Account · নতুন
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setAuthMode("login");
+                    setErrorMsg(null);
+                    setShowTransferPrompt(false);
+                  }}
+                  style={[
+                    styles.modeTab,
+                    authMode === "login" && styles.modeTabActiveLogin,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.modeTabText,
+                      authMode === "login" && styles.modeTabTextActive,
+                    ]}
+                  >
+                    Log In · লগইন
+                  </Text>
+                </Pressable>
+              </View>
+
+              <Text style={styles.cardTitle}>
+                {authMode === "login"
+                  ? "Log In to Your Account"
+                  : "Verify Your Phone Number"}
+              </Text>
               <Text style={styles.cardSub}>
-                আপনার বাংলাদেশি মোবাইল নম্বর দিন। একবার ভেরিফাই করলে এই ডিভাইসে আর বারবার লগইন করতে হবে না।
+                {authMode === "login"
+                  ? "আগে অ্যাকাউন্ট থাকলে বা অ্যাপ রি-ইনস্টল করলে আপনার মোবাইল নম্বর দিয়ে লগইন করুন। ওটিপি ভেরিফাই হলে পুরোনো ডিভাইস থেকে লগআউট হয়ে এখানে চালু হবে।"
+                  : "আপনার বাংলাদেশি মোবাইল নম্বর দিন। একবার ভেরিফাই করলে এই ডিভাইসে আর বারবার লগইন করতে হবে না।"}
               </Text>
 
               <View style={styles.phoneInputRow}>
@@ -263,7 +356,11 @@ export default function OnboardingScreen() {
                 {requestOtpMutation.isPending ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.primaryBtnText}>Send 6-Digit Code · কোড পাঠান</Text>
+                  <Text style={styles.primaryBtnText}>
+                    {authMode === "login"
+                      ? "Send Login Code · লগইন কোড পাঠান"
+                      : "Send 6-Digit Code · কোড পাঠান"}
+                  </Text>
                 )}
               </Pressable>
 
@@ -287,10 +384,21 @@ export default function OnboardingScreen() {
           {/* STEP 2: OTP + DISPLAY NAME */}
           {step === "otp" && (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Enter Verification Code</Text>
+              <Text style={styles.cardTitle}>
+                {isExistingAccount ? "Verify to Log In" : "Enter Verification Code"}
+              </Text>
               <Text style={styles.cardSub}>
                 Code sent to <Text style={{ fontWeight: "700", color: ELAKA_COLORS.ink }}>{normalizedPhone}</Text>
               </Text>
+
+              {isDeviceTransfer ? (
+                <View style={styles.transferNoticeInline}>
+                  <IconSymbol name="shield.fill" size={16} color={ELAKA_COLORS.skyBlue} />
+                  <Text style={styles.transferNoticeInlineText}>
+                    Existing account found! Verifying this code will restore your profile here and sign out any previous install.
+                  </Text>
+                </View>
+              ) : null}
 
               {previewCode ? (
                 <View style={styles.previewOtpBanner}>
@@ -318,7 +426,7 @@ export default function OnboardingScreen() {
                 style={[styles.textInput, styles.otpInput]}
               />
 
-              {!isReturningSameDevice ? (
+              {!isExistingAccount ? (
                 <>
                   <Text style={styles.fieldLabel}>Your Display Name · আপনার নাম</Text>
                   <TextInput
@@ -345,8 +453,8 @@ export default function OnboardingScreen() {
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.primaryBtnText}>
-                    {isReturningSameDevice
-                      ? "Verify & Open Elaka"
+                    {isExistingAccount
+                      ? "Verify & Log In · লগইন করুন"
                       : "Next: Choose 2 Nearby Areas →"}
                   </Text>
                 )}
@@ -645,6 +753,82 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     color: ELAKA_COLORS.scarletRedDark,
+    fontWeight: "600",
+  },
+  transferPromptBox: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1.5,
+    borderColor: ELAKA_COLORS.skyBlue,
+    borderRadius: 14,
+    padding: 14,
+    gap: 8,
+  },
+  transferPromptTitle: {
+    fontSize: 14.5,
+    fontWeight: "800",
+    color: ELAKA_COLORS.ink,
+  },
+  transferPromptSub: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: ELAKA_COLORS.muted,
+  },
+  transferPromptBtn: {
+    backgroundColor: ELAKA_COLORS.scarletRed,
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    marginTop: 2,
+  },
+  transferPromptBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontWeight: "800",
+  },
+  modeSwitcher: {
+    flexDirection: "row",
+    backgroundColor: ELAKA_COLORS.cloudWhite,
+    borderRadius: 12,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: ELAKA_COLORS.border,
+    gap: 4,
+  },
+  modeTab: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modeTabActive: {
+    backgroundColor: ELAKA_COLORS.skyBlue,
+  },
+  modeTabActiveLogin: {
+    backgroundColor: ELAKA_COLORS.scarletRed,
+  },
+  modeTabText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: ELAKA_COLORS.muted,
+  },
+  modeTabTextActive: {
+    color: "#FFFFFF",
+  },
+  transferNoticeInline: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: ELAKA_COLORS.skyBlueSoft,
+    borderRadius: 10,
+    padding: 10,
+  },
+  transferNoticeInlineText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: ELAKA_COLORS.inkSecondary,
     fontWeight: "600",
   },
   card: {
