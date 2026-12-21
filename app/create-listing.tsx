@@ -44,6 +44,7 @@ export default function CreateListingScreen() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { pickAndUpload } = useElakaImageUpload();
 
   const utils = trpc.useUtils();
   const uploadMutation = trpc.elaka.media.uploadImage.useMutation();
@@ -61,50 +62,17 @@ export default function CreateListingScreen() {
     user.secondaryNeighborhood,
   ].filter(Boolean);
 
-  const handlePickWebImage = () => {
-    if (Platform.OS !== "web" || typeof document === "undefined") return;
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/jpeg,image/png,image/webp";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      if (file.size > 5 * 1024 * 1024) {
-        setErrorMsg("Please select an image under 5 MB.");
-        return;
-      }
-      setUploading(true);
-      setErrorMsg(null);
-      try {
-        const reader = new FileReader();
-        reader.onload = async () => {
-          try {
-            const base64Data = String(reader.result ?? "");
-            const contentType =
-              file.type === "image/png"
-                ? "image/png"
-                : file.type === "image/webp"
-                  ? "image/webp"
-                  : "image/jpeg";
-            const uploaded = await uploadMutation.mutateAsync({
-              base64Data,
-              contentType,
-              fileName: file.name,
-            });
-            setImageUrl(uploaded.url);
-          } catch (err: any) {
-            setErrorMsg(err?.message || "Image upload failed.");
-          } finally {
-            setUploading(false);
-          }
-        };
-        reader.readAsDataURL(file);
-      } catch {
-        setUploading(false);
-        setErrorMsg("Could not read selected file.");
-      }
-    };
-    input.click();
+  const handlePickImage = async () => {
+    setUploading(true);
+    setErrorMsg(null);
+    try {
+      const uploaded = await pickAndUpload();
+      if (uploaded) setImageUrl(uploaded.url);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Image upload failed.");
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handlePublish = async () => {
@@ -174,7 +142,7 @@ export default function CreateListingScreen() {
           {/* Photo Picker / Preview */}
           <View style={styles.photoRow}>
             <Pressable
-              onPress={handlePickWebImage}
+              onPress={handlePickImage}
               style={({ pressed }) => [styles.photoPicker, pressed && { opacity: 0.8 }]}
             >
               {uploading ? (
@@ -533,3 +501,4 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
 });
+import { useElakaImageUpload } from "@/lib/elaka-media";

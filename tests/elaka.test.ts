@@ -232,10 +232,15 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
         threadId: thread.threadId,
         body: "আসসালামু আলাইকুম, এটি কি এখনো আছে?",
       });
+      await authedCaller.elaka.chats.send({
+        threadId: thread.threadId,
+        imageUrl: "/manus-storage/public/elaka/test-chat-photo.jpg",
+      });
       const threadDetail = await authedCaller.elaka.chats.messages({
         threadId: thread.threadId,
       });
-      expect(threadDetail.messages).toHaveLength(1);
+      expect(threadDetail.messages).toHaveLength(2);
+      expect(threadDetail.messages[1]!.imageUrl).toContain("test-chat-photo.jpg");
 
       // 8. Community comment unlocks first badge
       const communityFeed = await authedCaller.elaka.community.feed();

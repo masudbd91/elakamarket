@@ -221,6 +221,7 @@ export const chatMessages = mysqlTable("chat_messages", {
   threadId: int("threadId").notNull(),
   senderId: int("senderId").notNull(),
   body: text("body").notNull(),
+  imageUrl: varchar("imageUrl", { length: 512 }),
   isRead: boolean("isRead").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });

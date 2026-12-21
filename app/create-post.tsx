@@ -14,8 +14,11 @@ import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useElaka } from "@/lib/elaka-context";
+import { resolveAssetUrl } from "@/lib/elaka-device";
+import { useElakaImageUpload } from "@/lib/elaka-media";
 import { trpc } from "@/lib/trpc";
 import { COMMUNITY_TOPICS, ELAKA_COLORS } from "@/shared/elaka";
+import { Image } from "expo-image";
 
 export default function CreateCommunityPostScreen() {
   const router = useRouter();
@@ -24,12 +27,15 @@ export default function CreateCommunityPostScreen() {
   const [topic, setTopic] = useState("news");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [neighborhoodId, setNeighborhoodId] = useState<number>(
     user?.primaryNeighborhoodId ?? 1,
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const utils = trpc.useUtils();
+  const { pickAndUpload } = useElakaImageUpload();
   const createMutation = trpc.elaka.community.create.useMutation({
     onSuccess: (res) => {
       void utils.elaka.community.feed.invalidate();
@@ -63,6 +69,7 @@ export default function CreateCommunityPostScreen() {
         title: title.trim(),
         body: body.trim(),
         neighborhoodId,
+        imageUrl,
       });
     } catch (err: any) {
       setErrorMsg(err?.message || "Failed to publish post.");
@@ -89,6 +96,41 @@ export default function CreateCommunityPostScreen() {
               <Text style={styles.errorText}>{errorMsg}</Text>
             </View>
           ) : null}
+
+          <View style={styles.photoRow}>
+            <Pressable
+              onPress={async () => {
+                setUploading(true);
+                setErrorMsg(null);
+                try {
+                  const uploaded = await pickAndUpload();
+                  if (uploaded) setImageUrl(uploaded.url);
+                } catch (err: any) {
+                  setErrorMsg(err?.message || "Image upload failed.");
+                } finally {
+                  setUploading(false);
+                }
+              }}
+              style={styles.photoPicker}
+            >
+              {uploading ? (
+                <ActivityIndicator color={ELAKA_COLORS.skyBlue} />
+              ) : (
+                <IconSymbol name="photo" size={24} color={ELAKA_COLORS.skyBlue} />
+              )}
+              <Text style={styles.photoPickerText}>{uploading ? "Uploading..." : "Add Photo"}</Text>
+            </Pressable>
+            {resolveAssetUrl(imageUrl) ? (
+              <View style={styles.previewWrap}>
+                <Image source={{ uri: resolveAssetUrl(imageUrl)! }} style={styles.previewImg} contentFit="cover" />
+                <Pressable onPress={() => setImageUrl(null)} style={styles.removePhotoBtn}>
+                  <IconSymbol name="xmark" size={14} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            ) : (
+              <Text style={styles.photoHint}>Optional photo · JPG/PNG/WebP up to 5 MB</Text>
+            )}
+          </View>
 
           <Text style={styles.label}>Topic · বিষয়</Text>
           <View style={styles.wrapRow}>
@@ -194,6 +236,29 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
   },
+  photoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 4,
+  },
+  photoPicker: {
+    width: 92,
+    height: 92,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    borderColor: ELAKA_COLORS.skyBlue,
+    backgroundColor: ELAKA_COLORS.skyBlueSoft,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  photoPickerText: { fontSize: 11.5, fontWeight: "800", color: ELAKA_COLORS.skyBlueDark },
+  previewWrap: { position: "relative", width: 92, height: 92, borderRadius: 14, overflow: "hidden" },
+  previewImg: { width: "100%", height: "100%" },
+  removePhotoBtn: { position: "absolute", top: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: "rgba(15,23,42,0.7)", alignItems: "center", justifyContent: "center" },
+  photoHint: { flex: 1, fontSize: 12, color: ELAKA_COLORS.muted, lineHeight: 18 },
   label: {
     fontSize: 13,
     fontWeight: "800",

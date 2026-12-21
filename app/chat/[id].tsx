@@ -29,6 +29,7 @@ export default function ChatRoomScreen() {
   const router = useRouter();
   const threadId = Number(id);
   const [draft, setDraft] = useState("");
+  const [uploadingImage, setUploadingImage] = useState(false);
   const listRef = useRef<FlatList>(null);
 
   const utils = trpc.useUtils();
@@ -48,11 +49,27 @@ export default function ChatRoomScreen() {
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 120);
     },
   });
+  const { pickAndUpload } = useElakaImageUpload();
 
   const handleSend = (text?: string) => {
     const body = (text ?? draft).trim();
     if (!body || sendMutation.isPending) return;
     sendMutation.mutate({ threadId, body });
+  };
+
+  const handleSendImage = async () => {
+    if (uploadingImage || sendMutation.isPending) return;
+    setUploadingImage(true);
+    try {
+      const uploaded = await pickAndUpload();
+      if (uploaded) {
+        sendMutation.mutate({ threadId, body: draft.trim() || undefined, imageUrl: uploaded.url });
+      }
+    } catch {
+      // The picker/helper provides a native cancellation-safe flow; leave the composer usable.
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   if (threadQuery.isLoading || !threadQuery.data) {
@@ -151,14 +168,19 @@ export default function ChatRoomScreen() {
               <View
                 style={[styles.bubble, item.isMine ? styles.bubbleMine : styles.bubblePeer]}
               >
-                <Text
-                  style={[
-                    styles.bubbleText,
-                    item.isMine ? { color: "#FFFFFF" } : { color: ELAKA_COLORS.ink },
-                  ]}
-                >
-                  {item.body}
-                </Text>
+                {item.imageUrl ? (
+                  <Image source={{ uri: resolveAssetUrl(item.imageUrl)! }} style={styles.messageImage} contentFit="cover" />
+                ) : null}
+                {item.body !== "[Image]" ? (
+                  <Text
+                    style={[
+                      styles.bubbleText,
+                      item.isMine ? { color: "#FFFFFF" } : { color: ELAKA_COLORS.ink },
+                    ]}
+                  >
+                    {item.body}
+                  </Text>
+                ) : null}
               </View>
               <Text style={styles.msgTime}>{formatRelativeTime(item.createdAt)}</Text>
             </View>
@@ -186,6 +208,9 @@ export default function ChatRoomScreen() {
 
         {/* Composer */}
         <View style={styles.composer}>
+          <Pressable onPress={handleSendImage} disabled={uploadingImage || sendMutation.isPending} style={styles.attachBtn}>
+            {uploadingImage ? <ActivityIndicator size="small" color={ELAKA_COLORS.skyBlue} /> : <IconSymbol name="photo" size={19} color={ELAKA_COLORS.skyBlue} />}
+          </Pressable>
           <TextInput
             value={draft}
             onChangeText={setDraft}
@@ -387,4 +412,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  attachBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: ELAKA_COLORS.border, backgroundColor: ELAKA_COLORS.cloudWhite, alignItems: "center", justifyContent: "center" },
+  messageImage: { width: 210, height: 160, borderRadius: 12, marginBottom: 4 },
 });
+import { useElakaImageUpload } from "@/lib/elaka-media";

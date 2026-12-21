@@ -1597,7 +1597,8 @@ export const elakaRouter = router({
       .input(
         z.object({
           threadId: z.number().int().positive(),
-          body: z.string().trim().min(1).max(1000),
+          body: z.string().trim().max(1000).optional(),
+          imageUrl: z.string().max(512).nullable().optional(),
         }),
       )
       .mutation(async ({ ctx, input }) => {
@@ -1616,13 +1617,19 @@ export const elakaRouter = router({
           throw new TRPCError({ code: "FORBIDDEN", message: "Not a participant in this chat." });
         }
 
+        const messageBody = input.body?.trim() || (input.imageUrl ? "[Image]" : "");
+        if (!messageBody && !input.imageUrl) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Message text or an image is required." });
+        }
+
         const now = new Date();
         const [inserted] = await db
           .insert(chatMessages)
           .values({
             threadId: thread.id,
             senderId: uid,
-            body: input.body,
+            body: messageBody,
+            imageUrl: input.imageUrl ?? null,
             isRead: false,
             createdAt: now,
           })
@@ -1631,7 +1638,7 @@ export const elakaRouter = router({
         await db
           .update(chatThreads)
           .set({
-            lastMessageText: input.body.slice(0, 240),
+            lastMessageText: input.imageUrl && !input.body ? "Photo" : messageBody.slice(0, 240),
             lastMessageAt: now,
           })
           .where(eq(chatThreads.id, thread.id));
