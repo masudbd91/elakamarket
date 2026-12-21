@@ -110,22 +110,36 @@ async function sendOtpSmsOrPreview(phone: string, code: string): Promise<{
 }> {
   const smsUrl = process.env.BANGLADESH_SMS_API_URL;
   const smsKey = process.env.BANGLADESH_SMS_API_KEY;
-  if (smsUrl && smsKey) {
+  if (smsUrl && smsKey && process.env.NODE_ENV !== "test" && process.env.CI !== "1") {
     try {
-      const resp = await fetch(smsUrl, {
+      const normalizedUrl = /^https?:\/\//i.test(smsUrl) ? smsUrl : `https://${smsUrl}`;
+      const infobipUrl = /\.api\.infobip\.com\/?$/i.test(normalizedUrl)
+        ? `${normalizedUrl.replace(/\/+$/, "")}/sms/3/messages`
+        : normalizedUrl;
+      const resp = await fetch(infobipUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${smsKey}`,
+          Accept: "application/json",
+          Authorization: `App ${smsKey}`,
         },
         body: JSON.stringify({
-          to: phone,
-          message: `Elaka (এলাকা) verification code: ${code}. Valid for 5 minutes.`,
+          messages: [
+            {
+              destinations: [{ to: phone }],
+              sender: process.env.BANGLADESH_SMS_SENDER || "15999417",
+              content: {
+                text: `Elaka (এলাকা) verification code: ${code}. Valid for 5 minutes.`,
+              },
+            },
+          ],
         }),
       });
       if (resp.ok) {
         return { deliveryMode: "sms" };
       }
+      const errorBody = await resp.text().catch(() => "");
+      console.warn(`[Elaka SMS] Infobip rejected request (${resp.status}): ${errorBody.slice(0, 300)}`);
     } catch (err) {
       console.warn("[Elaka SMS] SMS gateway error, falling back to preview mode:", err);
     }
