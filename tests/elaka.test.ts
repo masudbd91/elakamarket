@@ -10,6 +10,7 @@ import {
 import { appRouter } from "../server/routers";
 import { closeDb } from "../server/db";
 import type { TrpcContext } from "../server/_core/context";
+import { getOwnedElakaMediaKey } from "../server/storage";
 
 function createTestCaller(overrides?: Partial<TrpcContext>) {
   return appRouter.createCaller({
@@ -64,6 +65,30 @@ describe("Elaka Bangladesh domain rules", () => {
     expect(formatBdt(14500)).toBe("৳14,500");
     expect(formatBdt(0, true)).toBe("ফ্রি · Free");
     expect(formatTrustScore(365)).toBe("36.5°");
+  });
+
+  it("accepts only Elaka-issued media keys owned by the current user", () => {
+    expect(
+      getOwnedElakaMediaKey(
+        "/manus-storage/public/elaka/user_42_1712345678_a1b2c3.jpg",
+        42,
+      ),
+    ).toBe("public/elaka/user_42_1712345678_a1b2c3.jpg");
+    expect(
+      getOwnedElakaMediaKey(
+        "/manus-storage/public/elaka/user_43_1712345678_a1b2c3.jpg",
+        42,
+      ),
+    ).toBeNull();
+    expect(
+      getOwnedElakaMediaKey("https://attacker.example/image.jpg", 42),
+    ).toBeNull();
+    expect(
+      getOwnedElakaMediaKey(
+        "/manus-storage/public/async-images/seed.webp",
+        42,
+      ),
+    ).toBeNull();
   });
 });
 
@@ -210,6 +235,33 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
       });
       expect(createdListing.id).toBeGreaterThan(0);
 
+      const createdSecondaryListing = await authedCaller.elaka.listings.create({
+        title: "Connected neighborhood textbook",
+        description: "A clean textbook available for a nearby connected neighbor.",
+        category: "books",
+        priceBdt: 500,
+        isFree: false,
+        isNegotiable: true,
+        condition: "good",
+        neighborhoodId: kalabagan.id,
+        meetupLandmark: "Kalabagan Bus Stand",
+      });
+      expect(createdSecondaryListing.id).toBeGreaterThan(0);
+
+      await expect(
+        authedCaller.elaka.listings.create({
+          title: "Unauthorized neighborhood item",
+          description: "This item must not be posted outside connected areas.",
+          category: "books",
+          priceBdt: 500,
+          isFree: false,
+          isNegotiable: true,
+          condition: "good",
+          neighborhoodId: agrabad.id,
+          meetupLandmark: "Agrabad Access Road",
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
       const fav = await authedCaller.elaka.listings.toggleFavorite({
         listingId: createdListing.id,
       });
@@ -252,6 +304,23 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
       });
       expect(commentRes.unlockedFirstBadge).toBe(true);
 
+      const createdCommunityPost = await authedCaller.elaka.community.create({
+        topic: "recommendations",
+        title: "Connected neighborhood recommendation",
+        body: "Sharing a recommendation with my connected secondary neighborhood.",
+        neighborhoodId: kalabagan.id,
+      });
+      expect(createdCommunityPost.id).toBeGreaterThan(0);
+
+      await expect(
+        authedCaller.elaka.community.create({
+          topic: "news",
+          title: "Unauthorized neighborhood post",
+          body: "This post must not be created in an unconnected neighborhood.",
+          neighborhoodId: agrabad.id,
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
       // 8b. Live GPS nearest neighborhood & Google Maps nearby discovery
       const nearest = await publicCaller.elaka.neighborhoods.nearest({
         lat: 23.7465,
@@ -283,6 +352,27 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
         lng: 90.3741,
       });
       expect(createdSpot.id).toBeGreaterThan(0);
+
+      const createdSecondarySpot = await authedCaller.elaka.places.create({
+        name: "Connected Pharmacy",
+        category: "pharmacy",
+        address: "Kalabagan Main Road",
+        openHours: "8:00 AM – 10:00 PM",
+        description: "A pharmacy recommendation in the connected neighborhood.",
+        neighborhoodId: kalabagan.id,
+      });
+      expect(createdSecondarySpot.id).toBeGreaterThan(0);
+
+      await expect(
+        authedCaller.elaka.places.create({
+          name: "Unauthorized Pharmacy",
+          category: "pharmacy",
+          address: "Agrabad Commercial Area",
+          openHours: "8:00 AM – 10:00 PM",
+          description: "This place must not be added outside connected areas.",
+          neighborhoodId: agrabad.id,
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       // 9. Self-service Account Deletion unbinds the device
       const del = await authedCaller.elaka.auth.deleteAccount();

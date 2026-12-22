@@ -27,6 +27,42 @@ const env = {
   androidPackage: bundleId,
 };
 
+const productionApiBaseUrl = "https://www.elakamarket.com";
+const isReleaseBuild =
+  process.env.EAS_BUILD_PROFILE === "production" ||
+  process.env.NODE_ENV === "production" ||
+  process.env.APP_ENV === "production" ||
+  process.env.EXPO_PUBLIC_ENV === "production";
+
+const isEphemeralApiBaseUrl = (value: string) =>
+  /(^|\/\/)(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$)/i.test(value) ||
+  /(^|\/\/)[^/]*(manus\.computer|ngrok|sandbox)[^/]*(\/|$)/i.test(value) ||
+  /:\d{2,5}(\/|$)/.test(value);
+
+const apiBaseUrl =
+  process.env.EXPO_PUBLIC_API_BASE_URL?.trim() ||
+  (isReleaseBuild ? productionApiBaseUrl : "");
+const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ?? "";
+
+if (isReleaseBuild) {
+  const validationErrors: string[] = [];
+  if (!apiBaseUrl || isEphemeralApiBaseUrl(apiBaseUrl)) {
+    validationErrors.push(
+      "EXPO_PUBLIC_API_BASE_URL must be a non-empty, stable production URL (not localhost, a sandbox, ngrok, or a development port)",
+    );
+  }
+  if (!googleMapsApiKey) {
+    validationErrors.push(
+      "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY must be set for production/release builds",
+    );
+  }
+  if (validationErrors.length > 0) {
+    throw new Error(
+      `Release configuration validation failed:\n- ${validationErrors.join("\n- ")}`,
+    );
+  }
+}
+
 const publicRuntime = {
   oauthPortalUrl:
     process.env.MANUS_OAUTH_PORTAL_URL ??
@@ -43,8 +79,8 @@ const publicRuntime = {
     process.env.VITE_APP_ID ??
     process.env.EXPO_PUBLIC_APP_ID ??
     "",
-  apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? "",
-  googleMapsApiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? "",
+  apiBaseUrl,
+  googleMapsApiKey,
 };
 
 const config: ExpoConfig = {
@@ -66,7 +102,7 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    versionCode: 1,
+    versionCode: 2,
     adaptiveIcon: {
       backgroundColor: "#2C99D6",
       foregroundImage: "./assets/images/android-icon-foreground.png",
@@ -107,19 +143,6 @@ const config: ExpoConfig = {
       {
         locationWhenInUsePermission:
           "Allow Elaka to use your current location to show nearby places on Google Maps and detect your neighborhood.",
-      },
-    ],
-    [
-      "expo-audio",
-      {
-        microphonePermission: "Allow $(PRODUCT_NAME) to access your microphone.",
-      },
-    ],
-    [
-      "expo-video",
-      {
-        supportsBackgroundPlayback: true,
-        supportsPictureInPicture: true,
       },
     ],
     [

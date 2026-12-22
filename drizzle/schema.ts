@@ -177,7 +177,10 @@ export const phoneOtps = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     phone: varchar("phone", { length: 24 }).notNull(),
     deviceId: varchar("deviceId", { length: 128 }).notNull(),
-    code: varchar("code", { length: 10 }).notNull(),
+    // SHA-256 hex digests are 64 characters. Existing pending rows may still
+    // contain a 6-digit plaintext code during the rollout and are handled by
+    // the verifier as a legacy format.
+    code: varchar("code", { length: 64 }).notNull(),
     expiresAt: timestamp("expiresAt").notNull(),
     consumedAt: timestamp("consumedAt"),
     createdAt: timestamp("createdAt").defaultNow().notNull(),

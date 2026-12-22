@@ -21,6 +21,18 @@ function normalizeKey(relKey: string): string {
   return relKey.replace(/^\/+/, "");
 }
 
+/** Only local proxy paths issued by uploadImage for this Elaka user are owned media. */
+export function getOwnedElakaMediaKey(
+  value: string | null | undefined,
+  userId: number,
+): string | null {
+  if (!value || !Number.isInteger(userId) || userId <= 0) return null;
+  const match = value.match(
+    new RegExp(`^/manus-storage/(public/elaka/user_${userId}_[A-Za-z0-9._-]+)$`),
+  );
+  return match?.[1] ?? null;
+}
+
 function appendHashSuffix(relKey: string): string {
   const hash = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
   const lastDot = relKey.lastIndexOf(".");
@@ -94,4 +106,23 @@ export async function storageGetSignedUrl(relKey: string): Promise<string> {
 
   const { url } = (await resp.json()) as { url: string };
   return url;
+}
+
+/** Delete one object when the configured Forge deployment exposes the delete API. */
+export async function storageDelete(relKey: string): Promise<boolean> {
+  const { forgeUrl, forgeKey } = getForgeConfig();
+  const key = normalizeKey(relKey);
+  const deleteUrl = new URL("v1/storage/delete", forgeUrl + "/");
+  deleteUrl.searchParams.set("path", key);
+
+  const resp = await fetch(deleteUrl, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${forgeKey}` },
+  });
+  if (resp.ok) return true;
+  if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
+    return false;
+  }
+  const msg = await resp.text().catch(() => resp.statusText);
+  throw new Error(`Storage delete failed (${resp.status}): ${msg}`);
 }

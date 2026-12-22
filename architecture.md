@@ -42,6 +42,11 @@
 - Below 900px, the browser uses a compact bottom navigation bar so the web experience remains comfortable on phones while retaining native Android/iOS tabs unchanged.
 - The production Express container generates the Expo web bundle into `web-dist`, serves browser routes from the same `www.elakamarket.com` origin, and keeps `/api/*`, storage, and legal routes available.
 
+### Health and Readiness Probes
+- `GET /api/health` is the lightweight liveness probe. It only confirms that the Express process can answer and does not require or query MySQL.
+- `GET /api/readiness` (also available as `/api/ready`) checks the required database dependency with `SELECT 1`. It returns `200` only when ready and `503` when the production `DATABASE_URL` is missing or the database cannot be reached.
+- Probe responses expose only the liveness `ok` field or the readiness `ready` plus safe database state (`connected`, `not_configured`, or `unavailable`); they never include connection strings, credentials, or raw database errors. Non-production local/test servers may report ready without a configured database so frontend and route development remains usable.
+
 ### Identity & 1-Device-1-Phone Architecture
 - On first launch, the device generates a persistent random `deviceId` stored in `expo-secure-store` (native) or `localStorage` (web).
 - Onboarding requires a valid Bangladeshi mobile number (`+8801[3-9]XXXXXXXX`) verified via a 6-digit OTP (`phoneOtps` table).

@@ -8,7 +8,13 @@ export type ReadinessResult = {
 
 export async function checkReadiness(): Promise<ReadinessResult> {
   if (!process.env.DATABASE_URL) {
-    return { ready: true, database: "not_configured" };
+    // Local and test servers can run without MySQL so that lightweight routes and
+    // frontend work remain usable. Production must never advertise readiness when
+    // its required database dependency is missing.
+    return {
+      ready: process.env.NODE_ENV !== "production",
+      database: "not_configured",
+    };
   }
 
   try {

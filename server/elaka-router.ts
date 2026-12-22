@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   chatMessages,
@@ -36,7 +36,7 @@ import {
   getBrowserGoogleMapsJsUrl,
   reverseGeocodeAreaLabel,
 } from "./nearby-discovery";
-import { storagePut } from "./storage";
+import { getOwnedElakaMediaKey, storageDelete, storagePut } from "./storage";
 import { enforceRateLimit } from "./rate-limit";
 
 const OTP_REQUEST_COOLDOWN_MS = 60 * 1000;
@@ -195,6 +195,20 @@ function getTargetNeighborhoodIds(
     : [user.primaryNeighborhoodId];
 }
 
+function requireConnectedNeighborhood(
+  user: ElakaUser,
+  neighborhoodId: number,
+): void {
+  const connectedIds = getTargetNeighborhoodIds(user, "both");
+  if (!connectedIds.includes(neighborhoodId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "You can only use your verified connected neighborhoods.",
+    });
+  }
+}
+
 async function hasUserBlock(
   db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
   firstUserId: number,
@@ -243,12 +257,60 @@ function hydrateUserProfile(user: ElakaUser, nbMap: Map<number, Neighborhood>) {
   };
 }
 
+function requireOwnedElakaMediaUrl(
+  value: string | null | undefined,
+  userId: number,
+): void {
+  if (
+    value !== null &&
+    value !== undefined &&
+    !getOwnedElakaMediaKey(value, userId)
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Image must be an Elaka-uploaded image owned by this account.",
+    });
+  }
+}
+
+const OTP_PREVIEW_FLAG = "1";
+
+export function hashOtpCode(code: string): string {
+  return crypto.createHash("sha256").update(code, "utf8").digest("hex");
+}
+
+export function otpCodeMatches(storedCode: string, suppliedCode: string): boolean {
+  const suppliedHash = hashOtpCode(suppliedCode.trim());
+  const expected = /^[a-f0-9]{64}$/i.test(storedCode)
+    ? storedCode.toLowerCase()
+    : storedCode;
+  const actual = /^[a-f0-9]{64}$/i.test(storedCode)
+    ? suppliedHash
+    : suppliedCode.trim();
+  const expectedBytes = Buffer.from(expected, "utf8");
+  const actualBytes = Buffer.from(actual, "utf8");
+  return (
+    expectedBytes.length === actualBytes.length &&
+    crypto.timingSafeEqual(expectedBytes, actualBytes)
+  );
+}
+
+function isPreviewOtpAllowed(): boolean {
+  if (process.env.NODE_ENV === "production") return false;
+  // Test mode remains preview-capable so the existing no-SMS test suite keeps
+  // working. Development/staging must opt in explicitly.
+  return (
+    process.env.NODE_ENV === "test" ||
+    process.env.ELAKA_ALLOW_PREVIEW_OTP === OTP_PREVIEW_FLAG
+  );
+}
+
 /**
  * Pluggable SMS dispatch helper.
  * When BANGLADESH_SMS_API_URL + BANGLADESH_SMS_API_KEY are configured in production secrets,
  * it dispatches a real SMS; otherwise it operates in Preview OTP mode for testing.
  */
-async function sendOtpSmsOrPreview(
+export async function sendOtpSmsOrPreview(
   phone: string,
   code: string,
 ): Promise<{
@@ -257,53 +319,52 @@ async function sendOtpSmsOrPreview(
 }> {
   const smsUrl = process.env.BANGLADESH_SMS_API_URL;
   const smsKey = process.env.BANGLADESH_SMS_API_KEY;
-  if (
-    smsUrl &&
-    smsKey &&
-    process.env.NODE_ENV !== "test" &&
-    process.env.CI !== "1"
-  ) {
-    try {
-      const normalizedUrl = /^https?:\/\//i.test(smsUrl)
-        ? smsUrl
-        : `https://${smsUrl}`;
-      const infobipUrl = /\.api\.infobip\.com\/?$/i.test(normalizedUrl)
-        ? `${normalizedUrl.replace(/\/+$/, "")}/sms/3/messages`
-        : normalizedUrl;
-      const resp = await fetch(infobipUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Authorization: `App ${smsKey}`,
-        },
-        body: JSON.stringify({
-          messages: [
-            {
-              destinations: [{ to: phone }],
-              sender: process.env.BANGLADESH_SMS_SENDER || "15999417",
-              content: {
-                text: `Elaka (এলাকা) verification code: ${code}. Valid for 5 minutes.`,
-              },
-            },
-          ],
-        }),
-      });
-      if (resp.ok) {
-        return { deliveryMode: "sms" };
-      }
-      const errorBody = await resp.text().catch(() => "");
-      console.warn(
-        `[Elaka SMS] Infobip rejected request (${resp.status}): ${errorBody.slice(0, 300)}`,
-      );
-    } catch (err) {
-      console.warn(
-        "[Elaka SMS] SMS gateway error, falling back to preview mode:",
-        err,
-      );
-    }
+  if (!smsUrl || !smsKey) {
+    if (isPreviewOtpAllowed()) return { deliveryMode: "preview", previewCode: code };
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Verification service is temporarily unavailable. Please try again later.",
+    });
   }
-  return { deliveryMode: "preview", previewCode: code };
+
+  try {
+    const normalizedUrl = /^https?:\/\//i.test(smsUrl) ? smsUrl : `https://${smsUrl}`;
+    const infobipUrl = /\.api\.infobip\.com\/?$/i.test(normalizedUrl)
+      ? `${normalizedUrl.replace(/\/+$/, "")}/sms/3/messages`
+      : normalizedUrl;
+    const resp = await fetch(infobipUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `App ${smsKey}`,
+      },
+      body: JSON.stringify({
+        messages: [
+          {
+            destinations: [{ to: phone }],
+            sender: process.env.BANGLADESH_SMS_SENDER || "15999417",
+            content: {
+              text: `Elaka (এলাকা) verification code: ${code}. Valid for 5 minutes.`,
+            },
+          },
+        ],
+      }),
+    });
+    if (resp.ok) return { deliveryMode: "sms" };
+    const errorBody = await resp.text().catch(() => "");
+    console.warn(
+      `[Elaka SMS] Infobip rejected request (${resp.status}): ${errorBody.slice(0, 300)}`,
+    );
+  } catch (err) {
+    console.warn("[Elaka SMS] SMS gateway error:", err);
+  }
+
+  if (isPreviewOtpAllowed()) return { deliveryMode: "preview", previewCode: code };
+  throw new TRPCError({
+    code: "INTERNAL_SERVER_ERROR",
+    message: "Verification service is temporarily unavailable. Please try again later.",
+  });
 }
 
 export const elakaRouter = router({
@@ -503,6 +564,9 @@ export const elakaRouter = router({
           });
         }
 
+        // Best-effort cleanup keeps expired OTP material from accumulating.
+        await db.delete(phoneOtps).where(lt(phoneOtps.expiresAt, new Date()));
+
         const requestWindowStart = new Date(Date.now() - OTP_REQUEST_WINDOW_MS);
         const recentOtpRows = await db
           .select({ createdAt: phoneOtps.createdAt })
@@ -582,7 +646,7 @@ export const elakaRouter = router({
         await db.insert(phoneOtps).values({
           phone: normalized.e164,
           deviceId: input.deviceId,
-          code,
+          code: hashOtpCode(code),
           expiresAt,
         });
 
@@ -657,15 +721,17 @@ export const elakaRouter = router({
             and(
               eq(phoneOtps.phone, normalized.e164),
               eq(phoneOtps.deviceId, input.deviceId),
-              eq(phoneOtps.code, input.code.trim()),
               isNull(phoneOtps.consumedAt),
               gt(phoneOtps.expiresAt, now),
             ),
           )
           .orderBy(desc(phoneOtps.id))
-          .limit(1);
+          .limit(10);
+        const otpRow = otpRows.find((row) =>
+          otpCodeMatches(row.code, input.code),
+        );
 
-        if (otpRows.length === 0) {
+        if (!otpRow) {
           const throttled = recordInvalidOtpVerification(
             attemptKeys,
             attemptNow,
@@ -800,11 +866,26 @@ export const elakaRouter = router({
           userRecord = createdRows[0]!;
         }
 
-        // Consume OTP
-        await db
+        // Consume OTP atomically. A concurrent verifier can observe the same
+        // candidate, but only the first conditional update may claim it.
+        const consumed = await db
           .update(phoneOtps)
           .set({ consumedAt: now })
-          .where(eq(phoneOtps.id, otpRows[0]!.id));
+          .where(
+            and(
+              eq(phoneOtps.id, otpRow.id),
+              isNull(phoneOtps.consumedAt),
+              gt(phoneOtps.expiresAt, now),
+            ),
+          );
+        const affectedRows = (consumed as unknown as { affectedRows: number })
+          .affectedRows;
+        if (affectedRows !== 1) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Invalid or expired 6-digit verification code. Please request a new code.",
+          });
+        }
 
         // Issue durable device session token (365 days)
         const token = crypto.randomBytes(32).toString("hex");
@@ -854,38 +935,93 @@ export const elakaRouter = router({
       const db = await requireDb();
       const uid = ctx.elakaUser.id;
 
-      // Remove user's data cleanly for Play Store Data Deletion compliance
-      const threads = await db
-        .select({ id: chatThreads.id })
-        .from(chatThreads)
-        .where(or(eq(chatThreads.buyerId, uid), eq(chatThreads.sellerId, uid)));
-      const threadIds = threads.map((t) => t.id);
-      if (threadIds.length > 0) {
-        await db
-          .delete(chatMessages)
-          .where(inArray(chatMessages.threadId, threadIds));
-        await db.delete(chatThreads).where(inArray(chatThreads.id, threadIds));
+      const ownedMediaKeys = new Set<string>();
+      await db.transaction(async (tx) => {
+        const ownedListingRows = await tx
+          .select({ id: listings.id, imageUrl: listings.imageUrl })
+          .from(listings)
+          .where(eq(listings.sellerId, uid));
+        const listingIds = ownedListingRows.map((row) => row.id);
+        for (const row of ownedListingRows) {
+          const key = getOwnedElakaMediaKey(row.imageUrl, uid);
+          if (key) ownedMediaKeys.add(key);
+        }
+
+        const ownedPostRows = await tx
+          .select({ id: communityPosts.id, imageUrl: communityPosts.imageUrl })
+          .from(communityPosts)
+          .where(eq(communityPosts.authorId, uid));
+        const postIds = ownedPostRows.map((row) => row.id);
+        for (const row of ownedPostRows) {
+          const key = getOwnedElakaMediaKey(row.imageUrl, uid);
+          if (key) ownedMediaKeys.add(key);
+        }
+
+        const ownedThreadRows = await tx
+          .select({ id: chatThreads.id })
+          .from(chatThreads)
+          .where(or(eq(chatThreads.buyerId, uid), eq(chatThreads.sellerId, uid)));
+        const threadIds = ownedThreadRows.map((row) => row.id);
+        if (threadIds.length) {
+          const ownedMessageRows = await tx
+            .select({ imageUrl: chatMessages.imageUrl })
+            .from(chatMessages)
+            .where(inArray(chatMessages.threadId, threadIds));
+          for (const row of ownedMessageRows) {
+            const key = getOwnedElakaMediaKey(row.imageUrl, uid);
+            if (key) ownedMediaKeys.add(key);
+          }
+          await tx
+            .delete(userReports)
+            .where(and(eq(userReports.targetType, "chat"), inArray(userReports.targetId, threadIds)));
+          await tx.delete(chatMessages).where(inArray(chatMessages.threadId, threadIds));
+          await tx.delete(chatThreads).where(inArray(chatThreads.id, threadIds));
+        }
+
+        if (listingIds.length) {
+          await tx
+            .delete(userReports)
+            .where(and(eq(userReports.targetType, "listing"), inArray(userReports.targetId, listingIds)));
+          await tx.delete(listingFavorites).where(inArray(listingFavorites.listingId, listingIds));
+        }
+        if (postIds.length) {
+          await tx
+            .delete(userReports)
+            .where(and(eq(userReports.targetType, "post"), inArray(userReports.targetId, postIds)));
+          await tx.delete(communityLikes).where(inArray(communityLikes.postId, postIds));
+          await tx.delete(communityComments).where(inArray(communityComments.postId, postIds));
+        }
+
+        await tx.delete(chatRequests).where(or(eq(chatRequests.requesterId, uid), eq(chatRequests.recipientId, uid)));
+        await tx.delete(userBlocks).where(or(eq(userBlocks.blockerId, uid), eq(userBlocks.blockedId, uid)));
+        await tx.delete(userReports).where(or(
+          eq(userReports.reporterId, uid),
+          and(eq(userReports.targetType, "user"), eq(userReports.targetId, uid)),
+        ));
+        await tx.delete(listingFavorites).where(eq(listingFavorites.userId, uid));
+        await tx.delete(communityLikes).where(eq(communityLikes.userId, uid));
+        await tx.delete(communityComments).where(eq(communityComments.authorId, uid));
+        await tx.delete(communityPosts).where(eq(communityPosts.authorId, uid));
+        await tx.delete(listings).where(eq(listings.sellerId, uid));
+        await tx.delete(localPlaces).where(eq(localPlaces.addedByUserId, uid));
+        await tx.delete(elakaSessions).where(eq(elakaSessions.userId, uid));
+        await tx.delete(phoneOtps).where(eq(phoneOtps.deviceId, ctx.elakaUser.deviceId));
+        await tx.delete(elakaUsers).where(eq(elakaUsers.id, uid));
+      });
+
+      let mediaDeleteFailures = 0;
+      for (const key of ownedMediaKeys) {
+        try {
+          if (!(await storageDelete(key))) mediaDeleteFailures += 1;
+        } catch {
+          mediaDeleteFailures += 1;
+        }
       }
-
-      await db
-        .delete(chatRequests)
-        .where(
-          or(
-            eq(chatRequests.requesterId, uid),
-            eq(chatRequests.recipientId, uid),
-          ),
-        );
-      await db.delete(listingFavorites).where(eq(listingFavorites.userId, uid));
-      await db.delete(listings).where(eq(listings.sellerId, uid));
-      await db.delete(communityLikes).where(eq(communityLikes.userId, uid));
-      await db
-        .delete(communityComments)
-        .where(eq(communityComments.authorId, uid));
-      await db.delete(communityPosts).where(eq(communityPosts.authorId, uid));
-      await db.delete(elakaSessions).where(eq(elakaSessions.userId, uid));
-      await db.delete(elakaUsers).where(eq(elakaUsers.id, uid));
-
-      return { deleted: true as const };
+      return {
+        deleted: true as const,
+        mediaDeleteAttempts: ownedMediaKeys.size,
+        mediaDeleteFailures,
+      };
     }),
   }),
 
@@ -1353,19 +1489,8 @@ export const elakaRouter = router({
           { limit: 10, windowMs: 60 * 60 * 1000 },
         );
         const db = await requireDb();
-        const allowedIds = [
-          ctx.elakaUser.primaryNeighborhoodId,
-          ...(ctx.elakaUser.secondaryNeighborhoodId
-            ? [ctx.elakaUser.secondaryNeighborhoodId]
-            : []),
-        ];
-        if (!allowedIds.includes(input.neighborhoodId)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              "You can only post items inside your verified connected neighborhoods.",
-          });
-        }
+        requireOwnedElakaMediaUrl(input.imageUrl, ctx.elakaUser.id);
+        requireConnectedNeighborhood(ctx.elakaUser, input.neighborhoodId);
 
         const effectivePrice = input.isFree ? 0 : input.priceBdt;
         const [inserted] = await db
@@ -1700,6 +1825,8 @@ export const elakaRouter = router({
           { limit: 10, windowMs: 60 * 60 * 1000 },
         );
         const db = await requireDb();
+        requireOwnedElakaMediaUrl(input.imageUrl, ctx.elakaUser.id);
+        requireConnectedNeighborhood(ctx.elakaUser, input.neighborhoodId);
         const [inserted] = await db
           .insert(communityPosts)
           .values({
@@ -2010,6 +2137,7 @@ export const elakaRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         const db = await requireDb();
+        requireConnectedNeighborhood(ctx.elakaUser, input.neighborhoodId);
         const nbRows = await db
           .select()
           .from(neighborhoods)
@@ -2617,6 +2745,7 @@ export const elakaRouter = router({
             message: "Message text or an image is required.",
           });
         }
+        requireOwnedElakaMediaUrl(input.imageUrl, uid);
 
         const now = new Date();
         const [inserted] = await db

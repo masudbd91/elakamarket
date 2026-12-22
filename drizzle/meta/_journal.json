@@ -29,6 +29,27 @@
       "when": 1797851982355,
       "tag": "0003_public_chat_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1797851982356,
+      "tag": "0004_safety_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1797851982357,
+      "tag": "0005_safety_controls",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1797851982358,
+      "tag": "0006_otp_hashes",
+      "breakpoints": true
     }
   ]
 }
