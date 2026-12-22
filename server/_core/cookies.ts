@@ -5,6 +5,8 @@ import {
   SESSION_COOKIE_SUFFIX,
 } from "../../shared/const.js";
 
+export const ELAKA_SESSION_COOKIE_NAME = "elaka_session_v1";
+
 function isSecureRequest(req: Request) {
   if (req.protocol === "https") return true;
 
@@ -76,4 +78,28 @@ export function clearLegacySessionCookie(): RequestHandler {
 export function currentSessionCookie(req: Request): string | undefined {
   if (!req.headers.cookie) return undefined;
   return parseCookieHeader(req.headers.cookie)[getSessionCookieName(req)];
+}
+
+export function getElakaSessionCookieName(req: Request): string {
+  return isSecureRequest(req)
+    ? `__Host-${ELAKA_SESSION_COOKIE_NAME}`
+    : `elaka_local_${ELAKA_SESSION_COOKIE_NAME}`;
+}
+
+export function getElakaSessionCookieOptions(
+  req: Request,
+): Pick<CookieOptions, "httpOnly" | "path" | "sameSite" | "secure"> {
+  const secure = isSecureRequest(req);
+  return {
+    httpOnly: true,
+    path: "/",
+    sameSite: secure ? "none" : "lax",
+    secure,
+  };
+}
+
+export function currentElakaSessionCookie(req: Request): string | undefined {
+  if (!req.headers.cookie) return undefined;
+  const parsed = parseCookieHeader(req.headers.cookie);
+  return parsed[getElakaSessionCookieName(req)];
 }

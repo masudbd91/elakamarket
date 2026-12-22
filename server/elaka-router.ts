@@ -50,6 +50,10 @@ import {
 } from "./nearby-discovery";
 import { getOwnedElakaMediaKey, storageDelete, storagePut } from "./storage";
 import { enforceRateLimit } from "./rate-limit";
+import {
+  getElakaSessionCookieName,
+  getElakaSessionCookieOptions,
+} from "./_core/cookies";
 
 const OTP_REQUEST_COOLDOWN_MS = 60 * 1000;
 const OTP_REQUEST_WINDOW_MS = 60 * 60 * 1000;
@@ -922,6 +926,16 @@ export const elakaRouter = router({
           expiresAt: sessionExpires,
         });
 
+        // Browsers keep the durable token in an HttpOnly cookie. Native clients
+        // continue to receive the token and store it in Expo SecureStore.
+        if (typeof ctx.res.cookie === "function") {
+          ctx.res.cookie(
+            getElakaSessionCookieName(ctx.req),
+            token,
+            getElakaSessionCookieOptions(ctx.req),
+          );
+        }
+
         return {
           token,
           user: hydrateUserProfile(userRecord, nbMap),
@@ -938,6 +952,12 @@ export const elakaRouter = router({
       // Legacy rows are normally migrated by context resolution, but this keeps
       // logout revocation safe if migration happened between the two requests.
       await db.delete(elakaSessions).where(eq(elakaSessions.token, rawToken));
+      if (typeof ctx.res.clearCookie === "function") {
+        ctx.res.clearCookie(getElakaSessionCookieName(ctx.req), {
+          ...getElakaSessionCookieOptions(ctx.req),
+          maxAge: -1,
+        });
+      }
       return { success: true as const };
     }),
 
@@ -1105,6 +1125,12 @@ export const elakaRouter = router({
         } catch {
           mediaDeleteFailures += 1;
         }
+      }
+      if (typeof ctx.res.clearCookie === "function") {
+        ctx.res.clearCookie(getElakaSessionCookieName(ctx.req), {
+          ...getElakaSessionCookieOptions(ctx.req),
+          maxAge: -1,
+        });
       }
       return {
         deleted: true as const,

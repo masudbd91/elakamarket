@@ -4,6 +4,7 @@ import { and, eq, gt } from "drizzle-orm";
 import { elakaSessions, elakaUsers, type ElakaUser, type User } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { sdk } from "./sdk";
+import { currentElakaSessionCookie } from "./cookies";
 
 export function hashElakaSessionToken(token: string): string {
   return crypto.createHash("sha256").update(token, "utf8").digest("hex");
@@ -21,7 +22,8 @@ async function resolveElakaSession(
   req: CreateExpressContextOptions["req"],
 ): Promise<{ user: ElakaUser | null; token: string | null }> {
   const rawHeader = req.headers["x-elaka-session"];
-  const token = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+  const token = currentElakaSessionCookie(req) ??
+    (Array.isArray(rawHeader) ? rawHeader[0] : rawHeader);
   if (!token || typeof token !== "string" || token.trim().length < 16) {
     return { user: null, token: null };
   }

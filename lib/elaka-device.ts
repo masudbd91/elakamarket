@@ -1,6 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { getApiBaseUrl } from "@/constants/oauth";
+import { generateSecureDeviceId as generateSecureDeviceIdForPlatform } from "@/lib/secure-random";
 
 const DEVICE_ID_KEY = "elaka_device_id_v1";
 const SESSION_TOKEN_KEY = "elaka_phone_session_v1";
@@ -8,19 +9,14 @@ const SESSION_TOKEN_KEY = "elaka_phone_session_v1";
 let cachedDeviceId: string | null = null;
 let cachedSessionToken: string | null = null;
 
-function generateRandomId(): string {
-  const bytes = new Array<string>(16);
-  for (let i = 0; i < 16; i += 1) {
-    bytes[i] = Math.floor(Math.random() * 256)
-      .toString(16)
-      .padStart(2, "0");
-  }
-  return `elaka_${Platform.OS}_${bytes.join("")}`;
+export function generateSecureDeviceId(): string {
+  return generateSecureDeviceIdForPlatform(Platform.OS);
 }
 
 async function readItem(key: string): Promise<string | null> {
   try {
     if (Platform.OS === "web") {
+      if (key === SESSION_TOKEN_KEY) return null;
       return typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
     }
     return await SecureStore.getItemAsync(key);
@@ -32,6 +28,7 @@ async function readItem(key: string): Promise<string | null> {
 async function writeItem(key: string, value: string): Promise<void> {
   try {
     if (Platform.OS === "web") {
+      if (key === SESSION_TOKEN_KEY) return;
       if (typeof window !== "undefined") {
         window.localStorage.setItem(key, value);
       }
@@ -64,7 +61,7 @@ export async function getOrCreateDeviceId(): Promise<string> {
     cachedDeviceId = existing;
     return existing;
   }
-  const fresh = generateRandomId();
+  const fresh = generateSecureDeviceId();
   cachedDeviceId = fresh;
   await writeItem(DEVICE_ID_KEY, fresh);
   return fresh;
@@ -78,6 +75,7 @@ export async function getElakaSessionToken(): Promise<string | null> {
 }
 
 export async function saveElakaSessionToken(token: string): Promise<void> {
+  if (Platform.OS === "web") return;
   cachedSessionToken = token;
   await writeItem(SESSION_TOKEN_KEY, token);
 }
