@@ -386,6 +386,7 @@ const styles = StyleSheet.create({
   },
   bottomLink: {
     minWidth: 54,
+    minHeight: 52,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 12,

@@ -248,7 +248,10 @@ const styles = StyleSheet.create({
     borderBottomColor: ELAKA_COLORS.border,
   },
   backBtn: {
-    padding: 4,
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   peerName: {
     fontSize: 16,
@@ -371,6 +374,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   quickChip: {
+    minHeight: 40,
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: ELAKA_COLORS.cardWhite,
     borderWidth: 1,
     borderColor: ELAKA_COLORS.skyBlue,
@@ -412,7 +418,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  attachBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: ELAKA_COLORS.border, backgroundColor: ELAKA_COLORS.cloudWhite, alignItems: "center", justifyContent: "center" },
+  attachBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: ELAKA_COLORS.border, backgroundColor: ELAKA_COLORS.cloudWhite, alignItems: "center", justifyContent: "center" },
   messageImage: { width: 210, height: 160, borderRadius: 12, marginBottom: 4 },
 });
 import { useElakaImageUpload } from "@/lib/elaka-media";
