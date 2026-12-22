@@ -16,6 +16,8 @@ import {
   localPlaces,
   neighborhoods,
   phoneOtps,
+  userBlocks,
+  userReports,
   type ElakaUser,
   type Neighborhood,
 } from "../drizzle/schema";
@@ -35,6 +37,103 @@ import {
   reverseGeocodeAreaLabel,
 } from "./nearby-discovery";
 import { storagePut } from "./storage";
+import { enforceRateLimit } from "./rate-limit";
+
+const OTP_REQUEST_COOLDOWN_MS = 60 * 1000;
+const OTP_REQUEST_WINDOW_MS = 60 * 60 * 1000;
+const OTP_INVALID_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+const OTP_INVALID_ATTEMPT_LIMIT = 5;
+const MAX_INVALID_OTP_ATTEMPT_KEYS = 10_000;
+
+type InvalidOtpAttempt = {
+  count: number;
+  firstAttemptAt: number;
+  lastAttemptAt: number;
+};
+
+// This is intentionally process-local and bounded. Database-backed OTP rows remain the
+// source of truth for request limits, while this short-lived map avoids repeated guesses
+// during a single process lifetime without adding another persistence dependency.
+const invalidOtpAttempts = new Map<string, InvalidOtpAttempt>();
+
+function cleanupInvalidOtpAttempts(now: number): void {
+  for (const [key, attempt] of invalidOtpAttempts) {
+    if (now - attempt.firstAttemptAt >= OTP_INVALID_ATTEMPT_WINDOW_MS) {
+      invalidOtpAttempts.delete(key);
+    }
+  }
+  while (invalidOtpAttempts.size > MAX_INVALID_OTP_ATTEMPT_KEYS) {
+    const oldestKey = invalidOtpAttempts.keys().next().value as
+      | string
+      | undefined;
+    if (!oldestKey) break;
+    invalidOtpAttempts.delete(oldestKey);
+  }
+}
+
+function getRequestIp(req: {
+  headers?: Record<string, string | string[] | undefined>;
+  ip?: string;
+  socket?: { remoteAddress?: string };
+}): string | null {
+  const forwarded = req.headers?.["x-forwarded-for"];
+  const forwardedIp = Array.isArray(forwarded)
+    ? forwarded[0]
+    : forwarded?.split(",")[0];
+  const ip =
+    forwardedIp?.trim() || req.ip?.trim() || req.socket?.remoteAddress?.trim();
+  return ip || null;
+}
+
+function getInvalidOtpAttemptKeys(
+  req: {
+    headers?: Record<string, string | string[] | undefined>;
+    ip?: string;
+    socket?: { remoteAddress?: string };
+  },
+  phone: string,
+  deviceId: string,
+): string[] {
+  const deviceKey = `otp:${phone}:${deviceId}`;
+  const ip = getRequestIp(req);
+  return ip ? [deviceKey, `${deviceKey}:${ip}`] : [deviceKey];
+}
+
+function isInvalidOtpVerificationThrottled(
+  keys: string[],
+  now: number,
+): boolean {
+  cleanupInvalidOtpAttempts(now);
+  return keys.some((key) => {
+    const attempt = invalidOtpAttempts.get(key);
+    return Boolean(
+      attempt &&
+      now - attempt.firstAttemptAt < OTP_INVALID_ATTEMPT_WINDOW_MS &&
+      attempt.count >= OTP_INVALID_ATTEMPT_LIMIT,
+    );
+  });
+}
+
+function recordInvalidOtpVerification(keys: string[], now: number): boolean {
+  cleanupInvalidOtpAttempts(now);
+  let throttled = false;
+  for (const key of keys) {
+    const previous = invalidOtpAttempts.get(key);
+    const attempt =
+      previous && now - previous.firstAttemptAt < OTP_INVALID_ATTEMPT_WINDOW_MS
+        ? { ...previous, count: previous.count + 1, lastAttemptAt: now }
+        : { count: 1, firstAttemptAt: now, lastAttemptAt: now };
+    invalidOtpAttempts.delete(key);
+    invalidOtpAttempts.set(key, attempt);
+    if (attempt.count >= OTP_INVALID_ATTEMPT_LIMIT) throttled = true;
+  }
+  cleanupInvalidOtpAttempts(now);
+  return throttled;
+}
+
+function clearInvalidOtpVerificationAttempts(keys: string[]): void {
+  for (const key of keys) invalidOtpAttempts.delete(key);
+}
 
 const elakaProtectedProcedure = publicProcedure.use(async ({ ctx, next }) => {
   if (!ctx.elakaUser) {
@@ -94,6 +193,30 @@ function getTargetNeighborhoodIds(
   return user.secondaryNeighborhoodId
     ? [user.primaryNeighborhoodId, user.secondaryNeighborhoodId]
     : [user.primaryNeighborhoodId];
+}
+
+async function hasUserBlock(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  firstUserId: number,
+  secondUserId: number,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: userBlocks.id })
+    .from(userBlocks)
+    .where(
+      or(
+        and(
+          eq(userBlocks.blockerId, firstUserId),
+          eq(userBlocks.blockedId, secondUserId),
+        ),
+        and(
+          eq(userBlocks.blockerId, secondUserId),
+          eq(userBlocks.blockedId, firstUserId),
+        ),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 function hydrateUserProfile(user: ElakaUser, nbMap: Map<number, Neighborhood>) {
@@ -184,10 +307,139 @@ async function sendOtpSmsOrPreview(
 }
 
 export const elakaRouter = router({
+  safety: router({
+    isBlocked: elakaProtectedProcedure
+      .input(z.object({ userId: z.number().int().positive() }))
+      .query(async ({ ctx, input }) => {
+        if (input.userId === ctx.elakaUser.id) return { blocked: false };
+        const db = await requireDb();
+        return {
+          blocked: await hasUserBlock(db, ctx.elakaUser.id, input.userId),
+        };
+      }),
+    blockUser: elakaProtectedProcedure
+      .input(z.object({ userId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        if (input.userId === ctx.elakaUser.id)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "You cannot block yourself.",
+          });
+        const db = await requireDb();
+        const target = await db
+          .select({ id: elakaUsers.id })
+          .from(elakaUsers)
+          .where(eq(elakaUsers.id, input.userId))
+          .limit(1);
+        if (!target.length)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Elaka user not found.",
+          });
+        const existing = await db
+          .select({ id: userBlocks.id })
+          .from(userBlocks)
+          .where(
+            and(
+              eq(userBlocks.blockerId, ctx.elakaUser.id),
+              eq(userBlocks.blockedId, input.userId),
+            ),
+          )
+          .limit(1);
+        if (!existing.length)
+          await db
+            .insert(userBlocks)
+            .values({ blockerId: ctx.elakaUser.id, blockedId: input.userId });
+        return { blocked: true };
+      }),
+    unblockUser: elakaProtectedProcedure
+      .input(z.object({ userId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await requireDb();
+        await db
+          .delete(userBlocks)
+          .where(
+            and(
+              eq(userBlocks.blockerId, ctx.elakaUser.id),
+              eq(userBlocks.blockedId, input.userId),
+            ),
+          );
+        return { blocked: false };
+      }),
+    submitReport: elakaProtectedProcedure
+      .input(
+        z.object({
+          targetType: z.enum(["user", "listing", "post", "chat"]),
+          targetId: z.number().int().positive(),
+          reason: z.string().trim().min(2).max(80),
+          details: z.string().trim().max(2000).optional(),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "safety-report",
+          { userId: ctx.elakaUser.id, deviceId: ctx.elakaUser.deviceId },
+          { limit: 10, windowMs: 60 * 60 * 1000 },
+        );
+        if (input.targetType === "user" && input.targetId === ctx.elakaUser.id)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "You cannot report yourself.",
+          });
+        const db = await requireDb();
+        const duplicate = await db
+          .select({ id: userReports.id })
+          .from(userReports)
+          .where(
+            and(
+              eq(userReports.reporterId, ctx.elakaUser.id),
+              eq(userReports.targetType, input.targetType),
+              eq(userReports.targetId, input.targetId),
+              eq(userReports.reason, input.reason),
+            ),
+          )
+          .limit(1);
+        if (duplicate.length)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "You have already submitted this report.",
+          });
+        const [created] = await db
+          .insert(userReports)
+          .values({
+            reporterId: ctx.elakaUser.id,
+            targetType: input.targetType,
+            targetId: input.targetId,
+            reason: input.reason,
+            details: input.details?.trim() || null,
+            status: "open",
+          })
+          .$returningId();
+        return { reportId: created!.id, status: "open" as const };
+      }),
+    myReports: elakaProtectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db
+        .select()
+        .from(userReports)
+        .where(eq(userReports.reporterId, ctx.elakaUser.id))
+        .orderBy(desc(userReports.createdAt))
+        .limit(100);
+    }),
+  }),
   auth: router({
     deviceStatus: publicProcedure
       .input(z.object({ deviceId: z.string().min(8).max(128) }))
       .query(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "auth-device-status",
+          { deviceId: input.deviceId },
+          { limit: 30, windowMs: 15 * 60 * 1000 },
+        );
         const db = await requireDb();
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
@@ -234,13 +486,52 @@ export const elakaRouter = router({
           allowDeviceTransfer: z.boolean().optional(),
         }),
       )
-      .mutation(async ({ input }) => {
+      .mutation(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "auth-request-otp",
+          { deviceId: input.deviceId },
+          { limit: 5, windowMs: 60 * 60 * 1000 },
+        );
         const db = await requireDb();
         const normalized = normalizeBangladeshPhone(input.phone);
         if (!normalized.ok) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: normalized.error,
+          });
+        }
+
+        const requestWindowStart = new Date(Date.now() - OTP_REQUEST_WINDOW_MS);
+        const recentOtpRows = await db
+          .select({ createdAt: phoneOtps.createdAt })
+          .from(phoneOtps)
+          .where(
+            and(
+              eq(phoneOtps.phone, normalized.e164),
+              eq(phoneOtps.deviceId, input.deviceId),
+              gt(phoneOtps.createdAt, requestWindowStart),
+            ),
+          )
+          .orderBy(desc(phoneOtps.createdAt))
+          .limit(5);
+
+        if (
+          recentOtpRows[0]?.createdAt &&
+          Date.now() - recentOtpRows[0].createdAt.getTime() <
+            OTP_REQUEST_COOLDOWN_MS
+        ) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: "Please wait before requesting another verification code.",
+          });
+        }
+        if (recentOtpRows.length >= 5) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message:
+              "Too many verification code requests. Please try again later.",
           });
         }
 
@@ -327,13 +618,34 @@ export const elakaRouter = router({
             .optional(),
         }),
       )
-      .mutation(async ({ input }) => {
+      .mutation(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "auth-verify-otp",
+          { deviceId: input.deviceId },
+          { limit: 12, windowMs: 15 * 60 * 1000 },
+        );
         const db = await requireDb();
         const normalized = normalizeBangladeshPhone(input.phone);
         if (!normalized.ok) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: normalized.error,
+          });
+        }
+
+        const attemptKeys = getInvalidOtpAttemptKeys(
+          ctx.req,
+          normalized.e164,
+          input.deviceId,
+        );
+        const attemptNow = Date.now();
+        if (isInvalidOtpVerificationThrottled(attemptKeys, attemptNow)) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message:
+              "Too many invalid verification attempts. Please try again later.",
           });
         }
 
@@ -354,12 +666,19 @@ export const elakaRouter = router({
           .limit(1);
 
         if (otpRows.length === 0) {
+          const throttled = recordInvalidOtpVerification(
+            attemptKeys,
+            attemptNow,
+          );
           throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "Invalid or expired 6-digit verification code. Please request a new code.",
+            code: throttled ? "TOO_MANY_REQUESTS" : "BAD_REQUEST",
+            message: throttled
+              ? "Too many invalid verification attempts. Please try again later."
+              : "Invalid or expired 6-digit verification code. Please request a new code.",
           });
         }
+
+        clearInvalidOtpVerificationAttempts(attemptKeys);
 
         // Re-check 1-phone-per-device uniqueness
         const existingByDevice = await db
@@ -737,6 +1056,13 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "media-upload",
+          { userId: ctx.elakaUser.id, deviceId: ctx.elakaUser.deviceId },
+          { limit: 20, windowMs: 60 * 60 * 1000 },
+        );
         const cleanBase64 = input.base64Data.replace(
           /^data:image\/\w+;base64,/,
           "",
@@ -766,6 +1092,7 @@ export const elakaRouter = router({
         z
           .object({
             scope: z.enum(["primary", "secondary", "both"]).optional(),
+            limit: z.number().int().min(1).max(100).default(50),
             category: z.string().optional(),
             search: z.string().optional(),
             maxPrice: z.number().int().positive().optional(),
@@ -820,6 +1147,26 @@ export const elakaRouter = router({
           .select()
           .from(listings)
           .orderBy(desc(listings.createdAt));
+        const blockedSellerIds = new Set(
+          (
+            await db
+              .select({
+                blockerId: userBlocks.blockerId,
+                blockedId: userBlocks.blockedId,
+              })
+              .from(userBlocks)
+              .where(
+                or(
+                  eq(userBlocks.blockerId, ctx.elakaUser.id),
+                  eq(userBlocks.blockedId, ctx.elakaUser.id),
+                ),
+              )
+          ).flatMap((b) =>
+            b.blockerId === ctx.elakaUser.id ? [b.blockedId] : [b.blockerId],
+          ),
+        );
+        if (!input?.mineOnly && !input?.savedOnly)
+          rows = rows.filter((r) => !blockedSellerIds.has(r.sellerId));
 
         if (input?.mineOnly) {
           rows = rows.filter((r) => r.sellerId === ctx.elakaUser.id);
@@ -857,7 +1204,7 @@ export const elakaRouter = router({
           );
         }
 
-        return rows.map((item) => {
+        return rows.slice(0, input?.limit ?? 50).map((item) => {
           const itemNb = nbMap.get(item.neighborhoodId);
           const seller = userMap.get(item.sellerId);
           const distanceKm = itemNb
@@ -902,6 +1249,15 @@ export const elakaRouter = router({
           });
         }
         const item = rows[0]!;
+        if (
+          item.sellerId !== ctx.elakaUser.id &&
+          (await hasUserBlock(db, ctx.elakaUser.id, item.sellerId))
+        ) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Listing not found.",
+          });
+        }
 
         // Increment view count softly
         await db
@@ -984,6 +1340,13 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "listing-create",
+          { userId: ctx.elakaUser.id, deviceId: ctx.elakaUser.deviceId },
+          { limit: 10, windowMs: 60 * 60 * 1000 },
+        );
         const db = await requireDb();
         const allowedIds = [
           ctx.elakaUser.primaryNeighborhoodId,
@@ -1140,6 +1503,7 @@ export const elakaRouter = router({
         z
           .object({
             scope: z.enum(["primary", "secondary", "both"]).optional(),
+            limit: z.number().int().min(1).max(100).default(50),
             topic: z.string().optional(),
             mineOnly: z.boolean().optional(),
           })
@@ -1188,6 +1552,26 @@ export const elakaRouter = router({
           .select()
           .from(communityPosts)
           .orderBy(desc(communityPosts.createdAt));
+        const blockedAuthorIds = new Set(
+          (
+            await db
+              .select({
+                blockerId: userBlocks.blockerId,
+                blockedId: userBlocks.blockedId,
+              })
+              .from(userBlocks)
+              .where(
+                or(
+                  eq(userBlocks.blockerId, ctx.elakaUser.id),
+                  eq(userBlocks.blockedId, ctx.elakaUser.id),
+                ),
+              )
+          ).flatMap((b) =>
+            b.blockerId === ctx.elakaUser.id ? [b.blockedId] : [b.blockerId],
+          ),
+        );
+        if (!input?.mineOnly)
+          rows = rows.filter((p) => !blockedAuthorIds.has(p.authorId));
 
         if (input?.mineOnly) {
           rows = rows.filter((p) => p.authorId === ctx.elakaUser.id);
@@ -1202,7 +1586,7 @@ export const elakaRouter = router({
           rows = rows.filter((p) => p.topic === input.topic);
         }
 
-        return rows.map((p) => {
+        return rows.slice(0, input?.limit ?? 50).map((p) => {
           const nb = nbMap.get(p.neighborhoodId);
           const author = userMap.get(p.authorId);
           return {
@@ -1238,6 +1622,15 @@ export const elakaRouter = router({
           });
         }
         const post = rows[0]!;
+        if (
+          post.authorId !== ctx.elakaUser.id &&
+          (await hasUserBlock(db, ctx.elakaUser.id, post.authorId))
+        ) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Community post not found.",
+          });
+        }
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
         const originNb =
@@ -1294,6 +1687,13 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "community-create",
+          { userId: ctx.elakaUser.id, deviceId: ctx.elakaUser.deviceId },
+          { limit: 10, windowMs: 60 * 60 * 1000 },
+        );
         const db = await requireDb();
         const [inserted] = await db
           .insert(communityPosts)
@@ -1681,33 +2081,50 @@ export const elakaRouter = router({
         unreadRows.map((r) => [r.threadId, Number(r.count)]),
       );
 
-      return threads.map((t) => {
-        const listing =
-          t.listingId === null ? undefined : listingMap.get(t.listingId);
-        const peerId = t.buyerId === uid ? t.sellerId : t.buyerId;
-        const peer = userMap.get(peerId);
-        const nb = listing ? nbMap.get(listing.neighborhoodId) : null;
-        return {
-          id: t.id,
-          listingId: t.listingId ?? 0,
-          requestId: t.requestId,
-          listingTitle:
-            listing?.title ??
-            (t.requestId ? "Direct chat" : "Neighborhood Item"),
-          listingPriceBdt: listing?.priceBdt ?? 0,
-          listingIsFree: listing?.isFree ?? false,
-          listingStatus: listing?.status ?? "available",
-          listingImageUrl: listing?.imageUrl ?? null,
-          neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
-          peerName: peer?.displayName ?? "Neighbor",
-          peerAvatarColor: peer?.avatarColor ?? "#2C99D6",
-          peerTrustTenths: peer?.trustScoreTenths ?? 365,
-          lastMessageText:
-            t.lastMessageText || "Tap to start chatting about this item",
-          lastMessageAt: t.lastMessageAt,
-          unreadCount: unreadMap.get(t.id) ?? 0,
-        };
-      });
+      const blockedIds = new Set(
+        (
+          await db
+            .select({
+              blockerId: userBlocks.blockerId,
+              blockedId: userBlocks.blockedId,
+            })
+            .from(userBlocks)
+            .where(
+              or(eq(userBlocks.blockerId, uid), eq(userBlocks.blockedId, uid)),
+            )
+        ).flatMap((b) => (b.blockerId === uid ? [b.blockedId] : [b.blockerId])),
+      );
+      return threads
+        .filter(
+          (t) => !blockedIds.has(t.buyerId === uid ? t.sellerId : t.buyerId),
+        )
+        .map((t) => {
+          const listing =
+            t.listingId === null ? undefined : listingMap.get(t.listingId);
+          const peerId = t.buyerId === uid ? t.sellerId : t.buyerId;
+          const peer = userMap.get(peerId);
+          const nb = listing ? nbMap.get(listing.neighborhoodId) : null;
+          return {
+            id: t.id,
+            listingId: t.listingId ?? 0,
+            requestId: t.requestId,
+            listingTitle:
+              listing?.title ??
+              (t.requestId ? "Direct chat" : "Neighborhood Item"),
+            listingPriceBdt: listing?.priceBdt ?? 0,
+            listingIsFree: listing?.isFree ?? false,
+            listingStatus: listing?.status ?? "available",
+            listingImageUrl: listing?.imageUrl ?? null,
+            neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
+            peerName: peer?.displayName ?? "Neighbor",
+            peerAvatarColor: peer?.avatarColor ?? "#2C99D6",
+            peerTrustTenths: peer?.trustScoreTenths ?? 365,
+            lastMessageText:
+              t.lastMessageText || "Tap to start chatting about this item",
+            lastMessageAt: t.lastMessageAt,
+            unreadCount: unreadMap.get(t.id) ?? 0,
+          };
+        });
     }),
 
     startOrGet: elakaProtectedProcedure
@@ -1726,6 +2143,15 @@ export const elakaRouter = router({
           });
         }
         const listing = listingRows[0]!;
+        if (
+          listing.sellerId !== ctx.elakaUser.id &&
+          (await hasUserBlock(db, ctx.elakaUser.id, listing.sellerId))
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "You cannot start a chat with this user.",
+          });
+        }
         if (listing.sellerId === ctx.elakaUser.id) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -1772,7 +2198,14 @@ export const elakaRouter = router({
             .regex(/^ELK-\d{6}$/i),
         }),
       )
-      .query(async ({ input }) => {
+      .query(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "chat-user-lookup",
+          { userId: ctx.elakaUser.id, deviceId: ctx.elakaUser.deviceId },
+          { limit: 60, windowMs: 15 * 60 * 1000 },
+        );
         const db = await requireDb();
         const rows = await db
           .select({
@@ -1786,7 +2219,9 @@ export const elakaRouter = router({
           .from(elakaUsers)
           .where(eq(elakaUsers.publicUserId, input.publicUserId.toUpperCase()))
           .limit(1);
-        return rows[0] ?? null;
+        if (!rows[0] || (await hasUserBlock(db, ctx.elakaUser.id, rows[0].id)))
+          return null;
+        return rows[0];
       }),
 
     sendRequest: elakaProtectedProcedure
@@ -1800,6 +2235,13 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "chat-request-send",
+          { userId: ctx.elakaUser.id, deviceId: ctx.elakaUser.deviceId },
+          { limit: 20, windowMs: 60 * 60 * 1000 },
+        );
         const db = await requireDb();
         const targetRows = await db
           .select()
@@ -1821,6 +2263,11 @@ export const elakaRouter = router({
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "You cannot send a chat request to yourself.",
+          });
+        if (await hasUserBlock(db, ctx.elakaUser.id, target.id))
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "You cannot contact this user.",
           });
         const existing = await db
           .select()
@@ -1889,7 +2336,8 @@ export const elakaRouter = router({
           .select()
           .from(chatRequests)
           .where(conditions)
-          .orderBy(desc(chatRequests.createdAt));
+          .orderBy(desc(chatRequests.createdAt))
+          .limit(100);
         const ids = [
           ...new Set(rows.flatMap((r) => [r.requesterId, r.recipientId])),
         ];
@@ -2001,6 +2449,16 @@ export const elakaRouter = router({
             code: "NOT_FOUND",
             message: "Accepted chat request not found.",
           });
+        const request = rows[0]!;
+        const peerId =
+          request.requesterId === ctx.elakaUser.id
+            ? request.recipientId
+            : request.requesterId;
+        if (await hasUserBlock(db, ctx.elakaUser.id, peerId))
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This chat is unavailable.",
+          });
         const threads = await db
           .select({ id: chatThreads.id })
           .from(chatThreads)
@@ -2032,6 +2490,13 @@ export const elakaRouter = router({
             message: "Not a participant in this chat.",
           });
         }
+        const blockedPeerId =
+          thread.buyerId === uid ? thread.sellerId : thread.buyerId;
+        if (await hasUserBlock(db, uid, blockedPeerId))
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This chat is unavailable.",
+          });
 
         // Mark incoming messages read
         await db
@@ -2048,7 +2513,8 @@ export const elakaRouter = router({
           .select()
           .from(chatMessages)
           .where(eq(chatMessages.threadId, thread.id))
-          .orderBy(chatMessages.createdAt);
+          .orderBy(chatMessages.createdAt)
+          .limit(100);
 
         const listingRows = await db
           .select()
@@ -2103,6 +2569,13 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
+        enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "chat-send",
+          { userId: ctx.elakaUser.id, deviceId: ctx.elakaUser.deviceId },
+          { limit: 60, windowMs: 15 * 60 * 1000 },
+        );
         const db = await requireDb();
         const uid = ctx.elakaUser.id;
         const threadRows = await db
@@ -2123,6 +2596,13 @@ export const elakaRouter = router({
             message: "Not a participant in this chat.",
           });
         }
+        const peerId =
+          thread.buyerId === uid ? thread.sellerId : thread.buyerId;
+        if (await hasUserBlock(db, uid, peerId))
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This chat is unavailable.",
+          });
 
         const messageBody =
           input.body?.trim() || (input.imageUrl ? "[Image]" : "");

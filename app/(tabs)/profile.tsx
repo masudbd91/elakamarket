@@ -58,6 +58,18 @@ export default function ProfileScreen() {
     },
     onError: (error) => Alert.alert("Could not send request", error.message),
   });
+  const blockMutation = trpc.elaka.safety.blockUser.useMutation({
+    onSuccess: () => {
+      setSearchEnabled(false);
+      setSearchId("");
+      Alert.alert("Neighbor blocked", "They can no longer appear in your feeds or contact you.");
+    },
+    onError: (error) => Alert.alert("Could not block neighbor", error.message),
+  });
+  const reportMutation = trpc.elaka.safety.submitReport.useMutation({
+    onSuccess: () => Alert.alert("Report submitted", "Thanks. Your report is queued for review."),
+    onError: (error) => Alert.alert("Could not submit report", error.message),
+  });
 
   if (!user) return null;
 
@@ -181,13 +193,36 @@ export default function ProfileScreen() {
                 <Text style={styles.resultName}>{lookupUserQuery.data.displayName}</Text>
                 <Text style={styles.resultMeta}>{lookupUserQuery.data.publicUserId} · Verified neighbor</Text>
               </View>
-              <Pressable
-                onPress={() => sendRequestMutation.mutate({ recipientPublicUserId: lookupUserQuery.data!.publicUserId })}
-                disabled={sendRequestMutation.isPending}
-                style={({ pressed }) => [styles.requestButton, pressed && { opacity: 0.8 }]}
-              >
-                <Text style={styles.requestButtonText}>{sendRequestMutation.isPending ? "Sending…" : "Request chat"}</Text>
-              </Pressable>
+              <View style={styles.resultActions}>
+                <Pressable
+                  onPress={() => sendRequestMutation.mutate({ recipientPublicUserId: lookupUserQuery.data!.publicUserId })}
+                  disabled={sendRequestMutation.isPending || blockMutation.isPending}
+                  style={({ pressed }) => [styles.requestButton, pressed && { opacity: 0.8 }]}
+                >
+                  <Text style={styles.requestButtonText}>{sendRequestMutation.isPending ? "Sending…" : "Request chat"}</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => Alert.alert("Block this neighbor?", "They will be hidden from your feeds and chat will be unavailable.", [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Block", style: "destructive", onPress: () => blockMutation.mutate({ userId: lookupUserQuery.data!.id }) },
+                  ])}
+                  disabled={blockMutation.isPending}
+                  style={({ pressed }) => [styles.safetyLink, pressed && { opacity: 0.7 }]}
+                >
+                  <Text style={styles.safetyLinkText}>Block</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => Alert.alert("Report this neighbor", "Choose the report reason.", [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Harassment", onPress: () => reportMutation.mutate({ targetType: "user", targetId: lookupUserQuery.data!.id, reason: "harassment" }) },
+                    { text: "Spam or fraud", onPress: () => reportMutation.mutate({ targetType: "user", targetId: lookupUserQuery.data!.id, reason: "spam_or_fraud" }) },
+                  ])}
+                  disabled={reportMutation.isPending}
+                  style={({ pressed }) => [styles.safetyLink, pressed && { opacity: 0.7 }]}
+                >
+                  <Text style={styles.safetyLinkText}>Report</Text>
+                </Pressable>
+              </View>
             </View>
           ) : null}
           {searchEnabled && !lookupUserQuery.isFetching && !lookupUserQuery.data ? (
@@ -489,8 +524,11 @@ const styles = StyleSheet.create({
   resultCard: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, borderRadius: 12, backgroundColor: ELAKA_COLORS.cloudWhite, borderWidth: 1, borderColor: ELAKA_COLORS.border },
   resultName: { fontSize: 14.5, fontWeight: "800", color: ELAKA_COLORS.ink },
   resultMeta: { fontSize: 11.5, color: ELAKA_COLORS.muted, marginTop: 2 },
+  resultActions: { alignItems: "flex-end", gap: 5 },
   requestButton: { backgroundColor: ELAKA_COLORS.skyBlue, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 9 },
   requestButtonText: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "800" },
+  safetyLink: { paddingHorizontal: 4, paddingVertical: 2 },
+  safetyLinkText: { color: ELAKA_COLORS.scarletRedDark, fontSize: 11, fontWeight: "800" },
   badgeStrip: {
     flexDirection: "row",
     alignItems: "center",

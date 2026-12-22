@@ -2,6 +2,7 @@ import {
   boolean,
   double,
   int,
+  index,
   mysqlEnum,
   mysqlTable,
   text,
@@ -82,6 +83,58 @@ export const elakaUsers = mysqlTable("elaka_users", {
 
 export type ElakaUser = typeof elakaUsers.$inferSelect;
 
+/** User-to-user safety blocks. A pair is unique in the blocker direction. */
+export const userBlocks = mysqlTable(
+  "user_blocks",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    blockerId: int("blockerId").notNull(),
+    blockedId: int("blockedId").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uniq_user_block_pair").on(table.blockerId, table.blockedId),
+    index("idx_user_blocks_blocker").on(table.blockerId),
+    index("idx_user_blocks_blocked").on(table.blockedId),
+  ],
+);
+
+export type UserBlock = typeof userBlocks.$inferSelect;
+
+/** User-submitted moderation reports awaiting operational review. */
+export const userReports = mysqlTable(
+  "user_reports",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    reporterId: int("reporterId").notNull(),
+    targetType: mysqlEnum("targetType", [
+      "user",
+      "listing",
+      "post",
+      "chat",
+    ]).notNull(),
+    targetId: int("targetId").notNull(),
+    reason: varchar("reason", { length: 80 }).notNull(),
+    details: text("details"),
+    status: mysqlEnum("status", ["open", "reviewing", "resolved", "dismissed"])
+      .default("open")
+      .notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (table) => [
+    index("idx_user_reports_reporter_created").on(
+      table.reporterId,
+      table.createdAt,
+    ),
+    index("idx_user_reports_target").on(table.targetType, table.targetId),
+    index("idx_user_reports_status_created").on(table.status, table.createdAt),
+  ],
+);
+
+export type UserReport = typeof userReports.$inferSelect;
+
 /** Private direct-chat requests addressed by stable public user ID. */
 export const chatRequests = mysqlTable(
   "chat_requests",
@@ -102,6 +155,14 @@ export const chatRequests = mysqlTable(
       table.recipientId,
       table.status,
     ),
+    index("idx_chat_requests_recipient_status").on(
+      table.recipientId,
+      table.status,
+    ),
+    index("idx_chat_requests_requester_status").on(
+      table.requesterId,
+      table.status,
+    ),
   ],
 );
 
@@ -110,15 +171,25 @@ export type ChatRequest = typeof chatRequests.$inferSelect;
 /**
  * Short-lived 6-digit phone OTP verification challenges.
  */
-export const phoneOtps = mysqlTable("phone_otps", {
-  id: int("id").autoincrement().primaryKey(),
-  phone: varchar("phone", { length: 24 }).notNull(),
-  deviceId: varchar("deviceId", { length: 128 }).notNull(),
-  code: varchar("code", { length: 10 }).notNull(),
-  expiresAt: timestamp("expiresAt").notNull(),
-  consumedAt: timestamp("consumedAt"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+export const phoneOtps = mysqlTable(
+  "phone_otps",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    phone: varchar("phone", { length: 24 }).notNull(),
+    deviceId: varchar("deviceId", { length: 128 }).notNull(),
+    code: varchar("code", { length: 10 }).notNull(),
+    expiresAt: timestamp("expiresAt").notNull(),
+    consumedAt: timestamp("consumedAt"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_phone_otps_phone_device_expires").on(
+      table.phone,
+      table.deviceId,
+      table.expiresAt,
+    ),
+  ],
+);
 
 /**
  * Durable device sessions so verified users stay signed in once per device.
@@ -249,15 +320,25 @@ export const chatThreads = mysqlTable(
   (table) => [
     uniqueIndex("uniq_listing_buyer_thread").on(table.listingId, table.buyerId),
     uniqueIndex("uniq_direct_request_thread").on(table.requestId),
+    index("idx_chat_threads_buyer_seller").on(table.buyerId, table.sellerId),
   ],
 );
 
-export const chatMessages = mysqlTable("chat_messages", {
-  id: int("id").autoincrement().primaryKey(),
-  threadId: int("threadId").notNull(),
-  senderId: int("senderId").notNull(),
-  body: text("body").notNull(),
-  imageUrl: varchar("imageUrl", { length: 512 }),
-  isRead: boolean("isRead").default(false).notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+export const chatMessages = mysqlTable(
+  "chat_messages",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    threadId: int("threadId").notNull(),
+    senderId: int("senderId").notNull(),
+    body: text("body").notNull(),
+    imageUrl: varchar("imageUrl", { length: 512 }),
+    isRead: boolean("isRead").default(false).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_chat_messages_thread_created").on(
+      table.threadId,
+      table.createdAt,
+    ),
+  ],
+);

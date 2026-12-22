@@ -10,11 +10,13 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { createCorsMiddleware } from "./cors";
 import { clearLegacySessionCookie } from "./cookies";
+import { requestErrorLoggingMiddleware, requestLoggingMiddleware } from "./observability";
+import { checkReadiness } from "../readiness";
 
-async function startServer() {
+export function createApp() {
   const app = express();
-  const server = createServer(app);
 
+  app.use(requestLoggingMiddleware());
   app.use(createCorsMiddleware());
   app.use(clearLegacySessionCookie());
 
@@ -66,6 +68,12 @@ a{color:#176a9b}small{color:#5d6b7a}.brand{font-size:18px;font-weight:700}
     res.json({ ok: true, timestamp: Date.now() });
   });
 
+  const readiness = async (_req: express.Request, res: express.Response) => {
+    const result = await checkReadiness();
+    res.status(result.ready ? 200 : 503).json(result);
+  };
+  app.get(["/api/readiness", "/api/ready"], readiness);
+
   app.use(
     "/api/trpc",
     createExpressMiddleware({
@@ -89,12 +97,21 @@ a{color:#176a9b}small{color:#5d6b7a}.brand{font-size:18px;font-weight:700}
     next();
   });
 
+  app.use(requestErrorLoggingMiddleware);
+  return app;
+}
+
+export async function startServer() {
+  const app = createApp();
+  const server = createServer(app);
   const port = parseInt(process.env.PORT || "3000");
   server.listen(port, () => {
     console.log("[api] server listening");
   });
 }
 
-startServer().catch(() => {
-  console.error("[api] server failed to start");
-});
+if (process.env.NODE_ENV !== "test") {
+  startServer().catch(() => {
+    console.error("[api] server failed to start");
+  });
+}
