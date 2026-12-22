@@ -13,6 +13,7 @@ import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { AvatarCircle } from "@/components/elaka-ui";
+import { DesktopChatPanel } from "@/components/desktop-chat-panel";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useElaka } from "@/lib/elaka-context";
 import { resolveAssetUrl } from "@/lib/elaka-device";
@@ -45,7 +46,8 @@ export default function ChatsScreen() {
           <ActivityIndicator size="large" color={ELAKA_COLORS.skyBlue} />
         </View>
       ) : (
-        <FlatList
+        <View style={isWideWeb ? styles.workspace : styles.mobileList}>
+          <FlatList
           data={chatsQuery.data ?? []}
           keyExtractor={(item) => String(item.id)}
           contentContainerStyle={[styles.listContent, isWideWeb && styles.wideListContent]}
@@ -81,8 +83,11 @@ export default function ChatsScreen() {
             return (
               <Pressable
                 onPress={() => {
-                  if (isWideWeb) router.setParams({ id: String(item.id) });
-                  router.push({ pathname: "/chat/[id]", params: { id: String(item.id) } });
+                  if (isWideWeb) {
+                    router.setParams({ id: String(item.id) });
+                  } else {
+                    router.push({ pathname: "/chat/[id]", params: { id: String(item.id) } });
+                  }
                 }}
                 style={({ pressed }) => [
                   styles.threadCard,
@@ -128,7 +133,13 @@ export default function ChatsScreen() {
               </Pressable>
             );
           }}
-        />
+          />
+          {isWideWeb ? (
+            <DesktopChatPanel
+              chat={(chatsQuery.data ?? []).find((item) => String(item.id) === selectedId) ?? null}
+            />
+          ) : null}
+        </View>
       )}
     </ScreenContainer>
   );
@@ -161,6 +172,8 @@ const styles = StyleSheet.create({
     maxWidth: 620,
     alignSelf: "stretch",
   },
+  mobileList: { flex: 1 },
+  workspace: { flex: 1, flexDirection: "row", gap: 14, padding: 14 },
   threadCard: {
     flexDirection: "row",
     alignItems: "center",
