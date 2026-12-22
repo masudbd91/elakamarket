@@ -8,8 +8,11 @@ import {
   normalizeBangladeshPhone,
 } from "../shared/elaka";
 import { appRouter } from "../server/routers";
-import { closeDb } from "../server/db";
+import { closeDb, getDb } from "../server/db";
+import { hashElakaSessionToken } from "../server/_core/context";
 import type { TrpcContext } from "../server/_core/context";
+import { elakaSessions } from "../drizzle/schema";
+import { eq } from "drizzle-orm";
 import { getOwnedElakaMediaKey } from "../server/storage";
 
 function createTestCaller(overrides?: Partial<TrpcContext>) {
@@ -143,6 +146,14 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
       expect(verified.token.length).toBeGreaterThan(20);
       expect(verified.user.primaryNeighborhoodId).toBe(dhanmondi.id);
       expect(verified.user.secondaryNeighborhoodId).toBe(kalabagan.id);
+      const db = await getDb();
+      const storedSession = await db!
+        .select()
+        .from(elakaSessions)
+        .where(eq(elakaSessions.tokenHash, hashElakaSessionToken(verified.token)))
+        .limit(1);
+      expect(storedSession[0]?.token).toBeNull();
+      expect(storedSession[0]?.tokenHash).toBe(hashElakaSessionToken(verified.token));
 
       // 4. Reject a SECOND phone number on the SAME device
       await expect(
@@ -192,7 +203,7 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
         deviceId: deviceA,
         allowDeviceTransfer: true,
       });
-      await publicCaller.elaka.auth.verifyOtpAndBind({
+      const rebound = await publicCaller.elaka.auth.verifyOtpAndBind({
         phone: "01799-887766",
         deviceId: deviceA,
         code: backOtp.previewCode!,
@@ -218,8 +229,16 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
           createdAt: new Date(),
           updatedAt: new Date(),
         },
-        elakaSessionToken: verified.token,
+        elakaSessionToken: rebound.token,
       });
+
+      await authedCaller.elaka.auth.logout();
+      const revokedSession = await db!
+        .select({ id: elakaSessions.id })
+        .from(elakaSessions)
+        .where(eq(elakaSessions.tokenHash, hashElakaSessionToken(rebound.token)))
+        .limit(1);
+      expect(revokedSession).toHaveLength(0);
 
       // 6. Marketplace listing creation, favorite toggle & status update
       const createdListing = await authedCaller.elaka.listings.create({

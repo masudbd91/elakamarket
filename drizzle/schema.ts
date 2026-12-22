@@ -199,12 +199,14 @@ export const phoneOtps = mysqlTable(
  */
 export const elakaSessions = mysqlTable("elaka_sessions", {
   id: int("id").autoincrement().primaryKey(),
-  token: varchar("token", { length: 128 }).notNull().unique(),
+  /** @deprecated Legacy plaintext token retained only during migration. */
+  token: varchar("token", { length: 128 }),
+  tokenHash: varchar("tokenHash", { length: 64 }),
   userId: int("userId").notNull(),
   deviceId: varchar("deviceId", { length: 128 }).notNull(),
   expiresAt: timestamp("expiresAt").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (table) => [uniqueIndex("elaka_sessions_token_hash_unique").on(table.tokenHash)]);
 
 /**
  * Hyper-local marketplace listings in BDT.

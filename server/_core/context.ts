@@ -1,8 +1,13 @@
+import crypto from "crypto";
 import type { CreateExpressContextOptions } from "@trpc/server/adapters/express";
 import { and, eq, gt } from "drizzle-orm";
 import { elakaSessions, elakaUsers, type ElakaUser, type User } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { sdk } from "./sdk";
+
+export function hashElakaSessionToken(token: string): string {
+  return crypto.createHash("sha256").update(token, "utf8").digest("hex");
+}
 
 export type TrpcContext = {
   req: CreateExpressContextOptions["req"];
@@ -26,11 +31,23 @@ async function resolveElakaSession(
     if (!db) return { user: null, token: null };
 
     const now = new Date();
-    const sessionRows = await db
+    const normalizedToken = token.trim();
+    const tokenHash = hashElakaSessionToken(normalizedToken);
+    const hashedSessionRows = await db
       .select()
       .from(elakaSessions)
-      .where(and(eq(elakaSessions.token, token.trim()), gt(elakaSessions.expiresAt, now)))
+      .where(and(eq(elakaSessions.tokenHash, tokenHash), gt(elakaSessions.expiresAt, now)))
       .limit(1);
+
+    // One-release compatibility fallback for rows created before tokenHash existed.
+    // Successful legacy use immediately removes the plaintext value.
+    const sessionRows = hashedSessionRows.length
+      ? hashedSessionRows
+      : await db
+          .select()
+          .from(elakaSessions)
+          .where(and(eq(elakaSessions.token, normalizedToken), gt(elakaSessions.expiresAt, now)))
+          .limit(1);
 
     if (sessionRows.length === 0) return { user: null, token: null };
 
@@ -40,10 +57,16 @@ async function resolveElakaSession(
       .where(eq(elakaUsers.id, sessionRows[0]!.userId))
       .limit(1);
 
-    return {
-      user: userRows[0] ?? null,
-      token: token.trim(),
-    };
+    const user = userRows[0] ?? null;
+    const session = sessionRows[0]!;
+    if (!user || session.deviceId !== user.deviceId) return { user: null, token: null };
+    if (!session.tokenHash && session.token === normalizedToken) {
+      await db
+        .update(elakaSessions)
+        .set({ tokenHash, token: null })
+        .where(eq(elakaSessions.id, session.id));
+    }
+    return { user, token: normalizedToken };
   } catch {
     return { user: null, token: null };
   }

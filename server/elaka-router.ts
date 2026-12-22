@@ -29,6 +29,7 @@ import {
   normalizeBangladeshPhone,
 } from "../shared/elaka";
 import { publicProcedure, router } from "./_core/trpc";
+import { hashElakaSessionToken } from "./_core/context";
 import { getDb } from "./db";
 import { ensureElakaSeeded } from "./seed";
 import {
@@ -889,9 +890,10 @@ export const elakaRouter = router({
 
         // Issue durable device session token (365 days)
         const token = crypto.randomBytes(32).toString("hex");
+        const tokenHash = hashElakaSessionToken(token);
         const sessionExpires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
         await db.insert(elakaSessions).values({
-          token,
+          tokenHash,
           userId: userRecord.id,
           deviceId: input.deviceId,
           expiresAt: sessionExpires,
@@ -902,6 +904,19 @@ export const elakaRouter = router({
           user: hydrateUserProfile(userRecord, nbMap),
         };
       }),
+
+    logout: publicProcedure.mutation(async ({ ctx }) => {
+      const rawToken = ctx.elakaSessionToken?.trim();
+      if (!rawToken) return { success: true as const };
+      const db = await requireDb();
+      await db
+        .delete(elakaSessions)
+        .where(eq(elakaSessions.tokenHash, hashElakaSessionToken(rawToken)));
+      // Legacy rows are normally migrated by context resolution, but this keeps
+      // logout revocation safe if migration happened between the two requests.
+      await db.delete(elakaSessions).where(eq(elakaSessions.token, rawToken));
+      return { success: true as const };
+    }),
 
     me: elakaProtectedProcedure.query(async ({ ctx }) => {
       const db = await requireDb();

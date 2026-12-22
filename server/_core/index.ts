@@ -12,6 +12,7 @@ import { createCorsMiddleware } from "./cors";
 import { clearLegacySessionCookie } from "./cookies";
 import { requestErrorLoggingMiddleware, requestLoggingMiddleware } from "./observability";
 import { checkReadiness } from "../readiness";
+import { closeDb } from "../db";
 
 export function createApp() {
   const app = express();
@@ -105,9 +106,38 @@ export async function startServer() {
   const app = createApp();
   const server = createServer(app);
   const port = parseInt(process.env.PORT || "3000");
+
+  const shutdown = (signal: string) => {
+    console.log(`[api] received ${signal}; draining requests`);
+    const forceExit = setTimeout(() => {
+      console.error("[api] graceful shutdown timed out");
+      process.exit(1);
+    }, 10_000);
+    forceExit.unref();
+
+    server.close(async (error) => {
+      try {
+        await closeDb();
+      } catch (closeError) {
+        console.error("[api] failed to close database pool", closeError);
+        error = error ?? (closeError instanceof Error ? closeError : new Error(String(closeError)));
+      }
+      clearTimeout(forceExit);
+      if (error) {
+        console.error("[api] graceful shutdown failed", error);
+        process.exitCode = 1;
+      } else {
+        console.log("[api] shutdown complete");
+      }
+    });
+  };
+
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
   server.listen(port, () => {
     console.log("[api] server listening");
   });
+  return server;
 }
 
 if (process.env.NODE_ENV !== "test") {
