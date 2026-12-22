@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -27,6 +28,8 @@ export default function ProfileScreen() {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(user?.displayName ?? "");
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [searchId, setSearchId] = useState("");
+  const [searchEnabled, setSearchEnabled] = useState(false);
 
   const myListingsQuery = trpc.elaka.listings.feed.useQuery(
     { mineOnly: true },
@@ -43,6 +46,18 @@ export default function ProfileScreen() {
 
   const updateProfileMutation = trpc.elaka.auth.updateProfile.useMutation();
   const deleteAccountMutation = trpc.elaka.auth.deleteAccount.useMutation();
+  const lookupUserQuery = trpc.elaka.chats.lookupUser.useQuery(
+    { publicUserId: searchId.trim().toUpperCase() },
+    { enabled: searchEnabled && /^ELK-\d{6}$/i.test(searchId.trim()) },
+  );
+  const sendRequestMutation = trpc.elaka.chats.sendRequest.useMutation({
+    onSuccess: () => {
+      setSearchEnabled(false);
+      setSearchId("");
+      Alert.alert("Request sent", "The neighbor must accept before a chat is created.");
+    },
+    onError: (error) => Alert.alert("Could not send request", error.message),
+  });
 
   if (!user) return null;
 
@@ -124,6 +139,59 @@ export default function ProfileScreen() {
                 পাড়ার সাথী · Neighbor Voice Badge Unlocked
               </Text>
             </View>
+          ) : null}
+
+          <View style={styles.publicIdBox}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.publicIdLabel}>Your Elaka ID · আপনার এলাকা আইডি</Text>
+              <Text style={styles.publicIdValue}>{user.publicUserId}</Text>
+            </View>
+            <Text style={styles.publicIdHint}>Share this ID, not your phone number</Text>
+          </View>
+        </View>
+
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Find a Neighbor by Elaka ID</Text>
+          <Text style={styles.searchHint}>Search an exact ID such as ELK-004821. Phone numbers stay private.</Text>
+          <View style={styles.searchRow}>
+            <TextInput
+              value={searchId}
+              onChangeText={(value) => {
+                setSearchId(value.toUpperCase());
+                setSearchEnabled(false);
+              }}
+              placeholder="ELK-000000"
+              autoCapitalize="characters"
+              maxLength={10}
+              style={styles.idInput}
+            />
+            <Pressable
+              onPress={() => setSearchEnabled(true)}
+              disabled={!/^ELK-\d{6}$/i.test(searchId.trim()) || lookupUserQuery.isFetching}
+              style={({ pressed }) => [styles.searchButton, pressed && { opacity: 0.8 }]}
+            >
+              <Text style={styles.searchButtonText}>Search</Text>
+            </Pressable>
+          </View>
+          {searchEnabled && lookupUserQuery.isFetching ? <ActivityIndicator color={ELAKA_COLORS.skyBlue} /> : null}
+          {searchEnabled && lookupUserQuery.data ? (
+            <View style={styles.resultCard}>
+              <AvatarCircle name={lookupUserQuery.data.displayName} color={lookupUserQuery.data.avatarColor} size={44} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.resultName}>{lookupUserQuery.data.displayName}</Text>
+                <Text style={styles.resultMeta}>{lookupUserQuery.data.publicUserId} · Verified neighbor</Text>
+              </View>
+              <Pressable
+                onPress={() => sendRequestMutation.mutate({ recipientPublicUserId: lookupUserQuery.data!.publicUserId })}
+                disabled={sendRequestMutation.isPending}
+                style={({ pressed }) => [styles.requestButton, pressed && { opacity: 0.8 }]}
+              >
+                <Text style={styles.requestButtonText}>{sendRequestMutation.isPending ? "Sending…" : "Request chat"}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {searchEnabled && !lookupUserQuery.isFetching && !lookupUserQuery.data ? (
+            <Text style={styles.emptyActivity}>No user found for that Elaka ID.</Text>
           ) : null}
         </View>
 
@@ -400,6 +468,29 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: ELAKA_COLORS.skyBlueDark,
   },
+  publicIdBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: ELAKA_COLORS.cloudWhite,
+    borderRadius: 12,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: ELAKA_COLORS.skyBlueSoft,
+  },
+  publicIdLabel: { fontSize: 11, fontWeight: "700", color: ELAKA_COLORS.muted },
+  publicIdValue: { fontSize: 18, fontWeight: "900", color: ELAKA_COLORS.skyBlueDark, letterSpacing: 1 },
+  publicIdHint: { flex: 1, fontSize: 10.5, color: ELAKA_COLORS.muted, textAlign: "right" },
+  searchHint: { fontSize: 12.5, color: ELAKA_COLORS.muted, lineHeight: 18 },
+  searchRow: { flexDirection: "row", gap: 8, alignItems: "center" },
+  idInput: { flex: 1, height: 44, borderWidth: 1, borderColor: ELAKA_COLORS.border, borderRadius: 10, paddingHorizontal: 12, fontSize: 15, fontWeight: "700", color: ELAKA_COLORS.ink },
+  searchButton: { height: 44, paddingHorizontal: 15, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: ELAKA_COLORS.skyBlue },
+  searchButtonText: { color: "#FFFFFF", fontWeight: "800", fontSize: 13 },
+  resultCard: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, borderRadius: 12, backgroundColor: ELAKA_COLORS.cloudWhite, borderWidth: 1, borderColor: ELAKA_COLORS.border },
+  resultName: { fontSize: 14.5, fontWeight: "800", color: ELAKA_COLORS.ink },
+  resultMeta: { fontSize: 11.5, color: ELAKA_COLORS.muted, marginTop: 2 },
+  requestButton: { backgroundColor: ELAKA_COLORS.skyBlue, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 9 },
+  requestButtonText: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "800" },
   badgeStrip: {
     flexDirection: "row",
     alignItems: "center",

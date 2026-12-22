@@ -26,6 +26,7 @@ export type HydratedNeighborhood = {
 
 export type ElakaUserProfile = {
   id: number;
+  publicUserId: string;
   phone: string;
   maskedPhone: string;
   deviceId: string;

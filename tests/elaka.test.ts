@@ -178,6 +178,7 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
       const authedCaller = createTestCaller({
         elakaUser: {
           id: verified.user.id,
+          publicUserId: verified.user.publicUserId,
           phone: verified.user.phone,
           deviceId: verified.user.deviceId,
           displayName: verified.user.displayName,

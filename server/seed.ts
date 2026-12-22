@@ -147,11 +147,12 @@ async function runSeed(): Promise<void> {
     },
   ];
 
-  for (const u of seedUsersData) {
+  for (const [index, u] of seedUsersData.entries()) {
     await db
       .insert(elakaUsers)
       .values({
         ...u,
+        publicUserId: `ELK-${String(index + 1).padStart(6, "0")}`,
         activeScope: "both",
         firstBadgeUnlocked: true,
         isSeedAccount: true,

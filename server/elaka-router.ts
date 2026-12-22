@@ -4,6 +4,7 @@ import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   chatMessages,
+  chatRequests,
   chatThreads,
   communityComments,
   communityLikes,
@@ -39,7 +40,8 @@ const elakaProtectedProcedure = publicProcedure.use(async ({ ctx, next }) => {
   if (!ctx.elakaUser) {
     throw new TRPCError({
       code: "UNAUTHORIZED",
-      message: "Verify your Bangladesh phone number on this device to continue.",
+      message:
+        "Verify your Bangladesh phone number on this device to continue.",
     });
   }
   return next({
@@ -60,6 +62,24 @@ async function requireDb() {
   }
   await ensureElakaSeeded();
   return db;
+}
+
+async function generatePublicUserId(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+): Promise<string> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const candidate = `ELK-${String(crypto.randomInt(0, 1_000_000)).padStart(6, "0")}`;
+    const existing = await db
+      .select({ id: elakaUsers.id })
+      .from(elakaUsers)
+      .where(eq(elakaUsers.publicUserId, candidate))
+      .limit(1);
+    if (existing.length === 0) return candidate;
+  }
+  throw new TRPCError({
+    code: "INTERNAL_SERVER_ERROR",
+    message: "Could not allocate a public user ID.",
+  });
 }
 
 function getTargetNeighborhoodIds(
@@ -83,6 +103,7 @@ function hydrateUserProfile(user: ElakaUser, nbMap: Map<number, Neighborhood>) {
     : null;
   return {
     id: user.id,
+    publicUserId: user.publicUserId,
     phone: user.phone,
     maskedPhone: maskBangladeshPhone(user.phone),
     deviceId: user.deviceId,
@@ -104,15 +125,25 @@ function hydrateUserProfile(user: ElakaUser, nbMap: Map<number, Neighborhood>) {
  * When BANGLADESH_SMS_API_URL + BANGLADESH_SMS_API_KEY are configured in production secrets,
  * it dispatches a real SMS; otherwise it operates in Preview OTP mode for testing.
  */
-async function sendOtpSmsOrPreview(phone: string, code: string): Promise<{
+async function sendOtpSmsOrPreview(
+  phone: string,
+  code: string,
+): Promise<{
   deliveryMode: "sms" | "preview";
   previewCode?: string;
 }> {
   const smsUrl = process.env.BANGLADESH_SMS_API_URL;
   const smsKey = process.env.BANGLADESH_SMS_API_KEY;
-  if (smsUrl && smsKey && process.env.NODE_ENV !== "test" && process.env.CI !== "1") {
+  if (
+    smsUrl &&
+    smsKey &&
+    process.env.NODE_ENV !== "test" &&
+    process.env.CI !== "1"
+  ) {
     try {
-      const normalizedUrl = /^https?:\/\//i.test(smsUrl) ? smsUrl : `https://${smsUrl}`;
+      const normalizedUrl = /^https?:\/\//i.test(smsUrl)
+        ? smsUrl
+        : `https://${smsUrl}`;
       const infobipUrl = /\.api\.infobip\.com\/?$/i.test(normalizedUrl)
         ? `${normalizedUrl.replace(/\/+$/, "")}/sms/3/messages`
         : normalizedUrl;
@@ -139,9 +170,14 @@ async function sendOtpSmsOrPreview(phone: string, code: string): Promise<{
         return { deliveryMode: "sms" };
       }
       const errorBody = await resp.text().catch(() => "");
-      console.warn(`[Elaka SMS] Infobip rejected request (${resp.status}): ${errorBody.slice(0, 300)}`);
+      console.warn(
+        `[Elaka SMS] Infobip rejected request (${resp.status}): ${errorBody.slice(0, 300)}`,
+      );
     } catch (err) {
-      console.warn("[Elaka SMS] SMS gateway error, falling back to preview mode:", err);
+      console.warn(
+        "[Elaka SMS] SMS gateway error, falling back to preview mode:",
+        err,
+      );
     }
   }
   return { deliveryMode: "preview", previewCode: code };
@@ -202,7 +238,10 @@ export const elakaRouter = router({
         const db = await requireDb();
         const normalized = normalizeBangladeshPhone(input.phone);
         if (!normalized.ok) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: normalized.error });
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: normalized.error,
+          });
         }
 
         // Strict 1-phone-per-device rule: check existing device binding
@@ -212,7 +251,10 @@ export const elakaRouter = router({
           .where(eq(elakaUsers.deviceId, input.deviceId))
           .limit(1);
 
-        if (existingByDevice.length > 0 && existingByDevice[0]!.phone !== normalized.e164) {
+        if (
+          existingByDevice.length > 0 &&
+          existingByDevice[0]!.phone !== normalized.e164
+        ) {
           throw new TRPCError({
             code: "CONFLICT",
             message: `This device is already registered to ${maskBangladeshPhone(existingByDevice[0]!.phone)}. Elaka allows only one phone number per device.`,
@@ -227,7 +269,8 @@ export const elakaRouter = router({
           .limit(1);
 
         const isDeviceTransfer =
-          existingByPhone.length > 0 && existingByPhone[0]!.deviceId !== input.deviceId;
+          existingByPhone.length > 0 &&
+          existingByPhone[0]!.deviceId !== input.deviceId;
 
         if (isDeviceTransfer && !input.allowDeviceTransfer) {
           throw new TRPCError({
@@ -238,7 +281,8 @@ export const elakaRouter = router({
         }
 
         const isReturningSameDevice =
-          existingByDevice.length > 0 && existingByDevice[0]!.phone === normalized.e164;
+          existingByDevice.length > 0 &&
+          existingByDevice[0]!.phone === normalized.e164;
         const isExistingAccount = isReturningSameDevice || isDeviceTransfer;
 
         const code = String(crypto.randomInt(100000, 999999));
@@ -275,14 +319,22 @@ export const elakaRouter = router({
           allowDeviceTransfer: z.boolean().optional(),
           displayName: z.string().trim().min(2).max(60).optional(),
           primaryNeighborhoodId: z.number().int().positive().optional(),
-          secondaryNeighborhoodId: z.number().int().positive().nullable().optional(),
+          secondaryNeighborhoodId: z
+            .number()
+            .int()
+            .positive()
+            .nullable()
+            .optional(),
         }),
       )
       .mutation(async ({ input }) => {
         const db = await requireDb();
         const normalized = normalizeBangladeshPhone(input.phone);
         if (!normalized.ok) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: normalized.error });
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: normalized.error,
+          });
         }
 
         const now = new Date();
@@ -304,7 +356,8 @@ export const elakaRouter = router({
         if (otpRows.length === 0) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "Invalid or expired 6-digit verification code. Please request a new code.",
+            message:
+              "Invalid or expired 6-digit verification code. Please request a new code.",
           });
         }
 
@@ -315,10 +368,14 @@ export const elakaRouter = router({
           .where(eq(elakaUsers.deviceId, input.deviceId))
           .limit(1);
 
-        if (existingByDevice.length > 0 && existingByDevice[0]!.phone !== normalized.e164) {
+        if (
+          existingByDevice.length > 0 &&
+          existingByDevice[0]!.phone !== normalized.e164
+        ) {
           throw new TRPCError({
             code: "CONFLICT",
-            message: "This device is already bound to a different phone number.",
+            message:
+              "This device is already bound to a different phone number.",
           });
         }
 
@@ -329,7 +386,8 @@ export const elakaRouter = router({
           .limit(1);
 
         const isDeviceTransfer =
-          existingByPhone.length > 0 && existingByPhone[0]!.deviceId !== input.deviceId;
+          existingByPhone.length > 0 &&
+          existingByPhone[0]!.deviceId !== input.deviceId;
 
         if (isDeviceTransfer && !input.allowDeviceTransfer) {
           throw new TRPCError({
@@ -349,7 +407,9 @@ export const elakaRouter = router({
         } else if (isDeviceTransfer && existingByPhone.length > 0) {
           // Transfer single-device lock to this newly verified device & revoke all old device sessions
           const existingUser = existingByPhone[0]!;
-          await db.delete(elakaSessions).where(eq(elakaSessions.userId, existingUser.id));
+          await db
+            .delete(elakaSessions)
+            .where(eq(elakaSessions.userId, existingUser.id));
           await db
             .update(elakaUsers)
             .set({ deviceId: input.deviceId })
@@ -362,10 +422,14 @@ export const elakaRouter = router({
           const primaryId = input.primaryNeighborhoodId ?? allNb[0]!.id;
           const primaryNb = nbMap.get(primaryId);
           if (!primaryNb) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: "Selected primary neighborhood not found." });
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Selected primary neighborhood not found.",
+            });
           }
 
-          let secondaryId: number | null = input.secondaryNeighborhoodId ?? null;
+          let secondaryId: number | null =
+            input.secondaryNeighborhoodId ?? null;
           if (secondaryId !== null) {
             const secNb = nbMap.get(secondaryId);
             if (!secNb) {
@@ -383,15 +447,24 @@ export const elakaRouter = router({
             }
           }
 
-          const palette = ["#2C99D6", "#EB2F33", "#1E7CB3", "#0F766E", "#D97706"];
+          const palette = [
+            "#2C99D6",
+            "#EB2F33",
+            "#1E7CB3",
+            "#0F766E",
+            "#D97706",
+          ];
           const avatarColor = palette[crypto.randomInt(0, palette.length)]!;
 
           const [inserted] = await db
             .insert(elakaUsers)
             .values({
+              publicUserId: await generatePublicUserId(db),
               phone: normalized.e164,
               deviceId: input.deviceId,
-              displayName: input.displayName?.trim() || `Neighbor ${normalized.e164.slice(-4)}`,
+              displayName:
+                input.displayName?.trim() ||
+                `Neighbor ${normalized.e164.slice(-4)}`,
               avatarColor,
               trustScoreTenths: 365,
               primaryNeighborhoodId: primaryId,
@@ -452,7 +525,10 @@ export const elakaRouter = router({
           .where(eq(elakaUsers.id, ctx.elakaUser.id))
           .limit(1);
         const allNb = await db.select().from(neighborhoods);
-        return hydrateUserProfile(updated[0]!, new Map(allNb.map((n) => [n.id, n])));
+        return hydrateUserProfile(
+          updated[0]!,
+          new Map(allNb.map((n) => [n.id, n])),
+        );
       }),
 
     deleteAccount: elakaProtectedProcedure.mutation(async ({ ctx }) => {
@@ -466,14 +542,26 @@ export const elakaRouter = router({
         .where(or(eq(chatThreads.buyerId, uid), eq(chatThreads.sellerId, uid)));
       const threadIds = threads.map((t) => t.id);
       if (threadIds.length > 0) {
-        await db.delete(chatMessages).where(inArray(chatMessages.threadId, threadIds));
+        await db
+          .delete(chatMessages)
+          .where(inArray(chatMessages.threadId, threadIds));
         await db.delete(chatThreads).where(inArray(chatThreads.id, threadIds));
       }
 
+      await db
+        .delete(chatRequests)
+        .where(
+          or(
+            eq(chatRequests.requesterId, uid),
+            eq(chatRequests.recipientId, uid),
+          ),
+        );
       await db.delete(listingFavorites).where(eq(listingFavorites.userId, uid));
       await db.delete(listings).where(eq(listings.sellerId, uid));
       await db.delete(communityLikes).where(eq(communityLikes.userId, uid));
-      await db.delete(communityComments).where(eq(communityComments.authorId, uid));
+      await db
+        .delete(communityComments)
+        .where(eq(communityComments.authorId, uid));
       await db.delete(communityPosts).where(eq(communityPosts.authorId, uid));
       await db.delete(elakaSessions).where(eq(elakaSessions.userId, uid));
       await db.delete(elakaUsers).where(eq(elakaUsers.id, uid));
@@ -506,7 +594,10 @@ export const elakaRouter = router({
         const rows = await db.select().from(neighborhoods);
         const primary = rows.find((n) => n.id === input.primaryNeighborhoodId);
         if (!primary) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Primary neighborhood not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Primary neighborhood not found.",
+          });
         }
 
         return rows
@@ -543,7 +634,10 @@ export const elakaRouter = router({
 
         const nearest = ranked[0] ?? null;
         const isInBangladesh =
-          input.lat >= 20.5 && input.lat <= 26.7 && input.lng >= 88.0 && input.lng <= 92.8;
+          input.lat >= 20.5 &&
+          input.lat <= 26.7 &&
+          input.lng >= 88.0 &&
+          input.lng <= 92.8;
         const within8km = nearest
           ? ranked
               .filter((n) => n.id !== nearest.id)
@@ -585,7 +679,10 @@ export const elakaRouter = router({
 
         const primary = nbMap.get(input.primaryNeighborhoodId);
         if (!primary) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Primary neighborhood not found." });
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Primary neighborhood not found.",
+          });
         }
 
         if (input.secondaryNeighborhoodId !== null) {
@@ -606,7 +703,8 @@ export const elakaRouter = router({
         }
 
         const effectiveScope =
-          input.secondaryNeighborhoodId === null && input.activeScope !== "primary"
+          input.secondaryNeighborhoodId === null &&
+          input.activeScope !== "primary"
             ? "primary"
             : input.activeScope;
 
@@ -639,7 +737,10 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        const cleanBase64 = input.base64Data.replace(/^data:image\/\w+;base64,/, "");
+        const cleanBase64 = input.base64Data.replace(
+          /^data:image\/\w+;base64,/,
+          "",
+        );
         const buffer = Buffer.from(cleanBase64, "base64");
         if (buffer.byteLength > 5 * 1024 * 1024) {
           throw new TRPCError({
@@ -678,7 +779,8 @@ export const elakaRouter = router({
         const db = await requireDb();
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
-        const originNb = nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
+        const originNb =
+          nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
 
         const allUsers = await db.select().from(elakaUsers);
         const userMap = new Map(allUsers.map((u) => [u.id, u]));
@@ -696,7 +798,9 @@ export const elakaRouter = router({
           })
           .from(listingFavorites)
           .groupBy(listingFavorites.listingId);
-        const favCountMap = new Map(allFavCounts.map((r) => [r.listingId, Number(r.count)]));
+        const favCountMap = new Map(
+          allFavCounts.map((r) => [r.listingId, Number(r.count)]),
+        );
 
         const allChatCounts = await db
           .select({
@@ -704,12 +808,18 @@ export const elakaRouter = router({
             count: sql<number>`count(*)`,
           })
           .from(chatThreads)
+          .where(sql`${chatThreads.listingId} is not null`)
           .groupBy(chatThreads.listingId);
-        const chatCountMap = new Map(allChatCounts.map((r) => [r.listingId, Number(r.count)]));
+        const chatCountMap = new Map(
+          allChatCounts.map((r) => [r.listingId, Number(r.count)]),
+        );
 
         const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input?.scope);
 
-        let rows = await db.select().from(listings).orderBy(desc(listings.createdAt));
+        let rows = await db
+          .select()
+          .from(listings)
+          .orderBy(desc(listings.createdAt));
 
         if (input?.mineOnly) {
           rows = rows.filter((r) => r.sellerId === ctx.elakaUser.id);
@@ -718,7 +828,9 @@ export const elakaRouter = router({
         } else {
           // Show listings in user's connected neighborhood(s) first; if none exist in that area yet,
           // include nearest Dhaka/Bangladesh items clearly tagged with their real distance so feed is never empty.
-          const scoped = rows.filter((r) => targetIds.includes(r.neighborhoodId));
+          const scoped = rows.filter((r) =>
+            targetIds.includes(r.neighborhoodId),
+          );
           rows = scoped.length > 0 ? scoped : rows;
         }
 
@@ -749,7 +861,12 @@ export const elakaRouter = router({
           const itemNb = nbMap.get(item.neighborhoodId);
           const seller = userMap.get(item.sellerId);
           const distanceKm = itemNb
-            ? haversineDistanceKm(originNb.lat, originNb.lng, itemNb.lat, itemNb.lng)
+            ? haversineDistanceKm(
+                originNb.lat,
+                originNb.lng,
+                itemNb.lat,
+                itemNb.lng,
+              )
             : 0.5;
           const isInConnectedArea = targetIds.includes(item.neighborhoodId);
 
@@ -779,7 +896,10 @@ export const elakaRouter = router({
           .where(eq(listings.id, input.id))
           .limit(1);
         if (rows.length === 0) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Listing not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Listing not found.",
+          });
         }
         const item = rows[0]!;
 
@@ -791,7 +911,8 @@ export const elakaRouter = router({
 
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
-        const originNb = nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
+        const originNb =
+          nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
         const itemNb = nbMap.get(item.neighborhoodId);
 
         const sellerRows = await db
@@ -824,7 +945,12 @@ export const elakaRouter = router({
           neighborhoodNameEn: itemNb?.nameEn ?? "Dhaka",
           neighborhoodNameBn: itemNb?.nameBn ?? "ঢাকা",
           distanceKm: itemNb
-            ? haversineDistanceKm(originNb.lat, originNb.lng, itemNb.lat, itemNb.lng)
+            ? haversineDistanceKm(
+                originNb.lat,
+                originNb.lng,
+                itemNb.lat,
+                itemNb.lng,
+              )
             : 0.4,
           seller: seller
             ? {
@@ -861,12 +987,15 @@ export const elakaRouter = router({
         const db = await requireDb();
         const allowedIds = [
           ctx.elakaUser.primaryNeighborhoodId,
-          ...(ctx.elakaUser.secondaryNeighborhoodId ? [ctx.elakaUser.secondaryNeighborhoodId] : []),
+          ...(ctx.elakaUser.secondaryNeighborhoodId
+            ? [ctx.elakaUser.secondaryNeighborhoodId]
+            : []),
         ];
         if (!allowedIds.includes(input.neighborhoodId)) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "You can only post items inside your verified connected neighborhoods.",
+            message:
+              "You can only post items inside your verified connected neighborhoods.",
           });
         }
 
@@ -892,7 +1021,9 @@ export const elakaRouter = router({
         // Reward active verified posting with +0.1° trust score
         await db
           .update(elakaUsers)
-          .set({ trustScoreTenths: Math.min(999, ctx.elakaUser.trustScoreTenths + 1) })
+          .set({
+            trustScoreTenths: Math.min(999, ctx.elakaUser.trustScoreTenths + 1),
+          })
           .where(eq(elakaUsers.id, ctx.elakaUser.id));
 
         return { id: inserted!.id };
@@ -913,10 +1044,16 @@ export const elakaRouter = router({
           .where(eq(listings.id, input.id))
           .limit(1);
         if (rows.length === 0) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Listing not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Listing not found.",
+          });
         }
         if (rows[0]!.sellerId !== ctx.elakaUser.id) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Only the seller can update status." });
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Only the seller can update status.",
+          });
         }
 
         await db
@@ -927,7 +1064,12 @@ export const elakaRouter = router({
         if (input.status === "sold" && rows[0]!.status !== "sold") {
           await db
             .update(elakaUsers)
-            .set({ trustScoreTenths: Math.min(999, ctx.elakaUser.trustScoreTenths + 3) })
+            .set({
+              trustScoreTenths: Math.min(
+                999,
+                ctx.elakaUser.trustScoreTenths + 3,
+              ),
+            })
             .where(eq(elakaUsers.id, ctx.elakaUser.id));
         }
 
@@ -944,12 +1086,20 @@ export const elakaRouter = router({
           .where(eq(listings.id, input.id))
           .limit(1);
         if (rows.length === 0) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Listing not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Listing not found.",
+          });
         }
         if (rows[0]!.sellerId !== ctx.elakaUser.id) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Only the seller can delete this listing." });
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Only the seller can delete this listing.",
+          });
         }
-        await db.delete(listingFavorites).where(eq(listingFavorites.listingId, input.id));
+        await db
+          .delete(listingFavorites)
+          .where(eq(listingFavorites.listingId, input.id));
         await db.delete(listings).where(eq(listings.id, input.id));
         return { ok: true };
       }),
@@ -970,7 +1120,9 @@ export const elakaRouter = router({
           .limit(1);
 
         if (existing.length > 0) {
-          await db.delete(listingFavorites).where(eq(listingFavorites.id, existing[0]!.id));
+          await db
+            .delete(listingFavorites)
+            .where(eq(listingFavorites.id, existing[0]!.id));
           return { isFavorited: false };
         }
 
@@ -997,7 +1149,8 @@ export const elakaRouter = router({
         const db = await requireDb();
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
-        const originNb = nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
+        const originNb =
+          nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
 
         const allUsers = await db.select().from(elakaUsers);
         const userMap = new Map(allUsers.map((u) => [u.id, u]));
@@ -1009,16 +1162,26 @@ export const elakaRouter = router({
         const myLikeSet = new Set(myLikes.map((l) => l.postId));
 
         const likeCounts = await db
-          .select({ postId: communityLikes.postId, count: sql<number>`count(*)` })
+          .select({
+            postId: communityLikes.postId,
+            count: sql<number>`count(*)`,
+          })
           .from(communityLikes)
           .groupBy(communityLikes.postId);
-        const likeMap = new Map(likeCounts.map((r) => [r.postId, Number(r.count)]));
+        const likeMap = new Map(
+          likeCounts.map((r) => [r.postId, Number(r.count)]),
+        );
 
         const commentCounts = await db
-          .select({ postId: communityComments.postId, count: sql<number>`count(*)` })
+          .select({
+            postId: communityComments.postId,
+            count: sql<number>`count(*)`,
+          })
           .from(communityComments)
           .groupBy(communityComments.postId);
-        const commentMap = new Map(commentCounts.map((r) => [r.postId, Number(r.count)]));
+        const commentMap = new Map(
+          commentCounts.map((r) => [r.postId, Number(r.count)]),
+        );
 
         const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input?.scope);
         let rows = await db
@@ -1029,7 +1192,9 @@ export const elakaRouter = router({
         if (input?.mineOnly) {
           rows = rows.filter((p) => p.authorId === ctx.elakaUser.id);
         } else {
-          const scoped = rows.filter((p) => targetIds.includes(p.neighborhoodId));
+          const scoped = rows.filter((p) =>
+            targetIds.includes(p.neighborhoodId),
+          );
           rows = scoped.length > 0 ? scoped : rows;
         }
 
@@ -1067,12 +1232,16 @@ export const elakaRouter = router({
           .where(eq(communityPosts.id, input.id))
           .limit(1);
         if (rows.length === 0) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Community post not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Community post not found.",
+          });
         }
         const post = rows[0]!;
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
-        const originNb = nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
+        const originNb =
+          nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
         const nb = nbMap.get(post.neighborhoodId);
 
         const allUsers = await db.select().from(elakaUsers);
@@ -1145,7 +1314,10 @@ export const elakaRouter = router({
             .update(elakaUsers)
             .set({
               firstBadgeUnlocked: true,
-              trustScoreTenths: Math.min(999, ctx.elakaUser.trustScoreTenths + 2),
+              trustScoreTenths: Math.min(
+                999,
+                ctx.elakaUser.trustScoreTenths + 2,
+              ),
             })
             .where(eq(elakaUsers.id, ctx.elakaUser.id));
         }
@@ -1169,7 +1341,9 @@ export const elakaRouter = router({
           .limit(1);
 
         if (existing.length > 0) {
-          await db.delete(communityLikes).where(eq(communityLikes.id, existing[0]!.id));
+          await db
+            .delete(communityLikes)
+            .where(eq(communityLikes.id, existing[0]!.id));
           return { isLiked: false };
         }
         await db.insert(communityLikes).values({
@@ -1204,7 +1378,10 @@ export const elakaRouter = router({
             .update(elakaUsers)
             .set({
               firstBadgeUnlocked: true,
-              trustScoreTenths: Math.min(999, ctx.elakaUser.trustScoreTenths + 2),
+              trustScoreTenths: Math.min(
+                999,
+                ctx.elakaUser.trustScoreTenths + 2,
+              ),
             })
             .where(eq(elakaUsers.id, ctx.elakaUser.id));
         }
@@ -1233,7 +1410,8 @@ export const elakaRouter = router({
         const db = await requireDb();
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
-        const originNb = nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
+        const originNb =
+          nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
         const refLat = input?.userLat ?? originNb.lat;
         const refLng = input?.userLng ?? originNb.lng;
         const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input?.scope);
@@ -1249,7 +1427,12 @@ export const elakaRouter = router({
         return rows
           .map((p) => {
             const nb = nbMap.get(p.neighborhoodId);
-            const distanceKm = haversineDistanceKm(refLat, refLng, p.lat, p.lng);
+            const distanceKm = haversineDistanceKm(
+              refLat,
+              refLng,
+              p.lat,
+              p.lng,
+            );
             return {
               ...p,
               neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
@@ -1276,11 +1459,14 @@ export const elakaRouter = router({
         const db = await requireDb();
         const allNb = await db.select().from(neighborhoods);
         const nbMap = new Map(allNb.map((n) => [n.id, n]));
-        const originNb = nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
+        const originNb =
+          nbMap.get(ctx.elakaUser.primaryNeighborhoodId) ?? allNb[0]!;
         const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input.scope);
 
         const hasLive =
-          input.useLiveCoords && typeof input.lat === "number" && typeof input.lng === "number";
+          input.useLiveCoords &&
+          typeof input.lat === "number" &&
+          typeof input.lng === "number";
         const originLat = hasLive ? input.lat! : originNb.lat;
         const originLng = hasLive ? input.lng! : originNb.lng;
 
@@ -1293,7 +1479,12 @@ export const elakaRouter = router({
         const elakaSpots = dbRows
           .map((p) => {
             const nb = nbMap.get(p.neighborhoodId);
-            const distanceKm = haversineDistanceKm(originLat, originLng, p.lat, p.lng);
+            const distanceKm = haversineDistanceKm(
+              originLat,
+              originLng,
+              p.lat,
+              p.lng,
+            );
             return {
               id: `elaka_${p.id}`,
               dbId: p.id,
@@ -1314,11 +1505,19 @@ export const elakaRouter = router({
               source: "elaka_spot" as const,
             };
           })
-          .filter((p) => (hasLive ? p.distanceKm <= 12 : targetIds.includes(p.neighborhoodId)));
+          .filter((p) =>
+            hasLive ? p.distanceKm <= 12 : targetIds.includes(p.neighborhoodId),
+          );
 
         const liveSpots =
           hasLive && !input.skipExternalFetch
-            ? (await fetchLiveNearbyPlaces(originLat, originLng, detectedAreaLabel)).map((p) => ({
+            ? (
+                await fetchLiveNearbyPlaces(
+                  originLat,
+                  originLng,
+                  detectedAreaLabel,
+                )
+              ).map((p) => ({
                 id: p.externalId,
                 dbId: null as number | null,
                 name: p.name,
@@ -1355,7 +1554,12 @@ export const elakaRouter = router({
               description: p.description,
               lat: p.lat,
               lng: p.lng,
-              distanceKm: haversineDistanceKm(originLat, originLng, p.lat, p.lng),
+              distanceKm: haversineDistanceKm(
+                originLat,
+                originLng,
+                p.lat,
+                p.lng,
+              ),
               ratingTenths: p.ratingTenths,
               reviewsCount: p.reviewsCount,
               neighborhoodId: p.neighborhoodId,
@@ -1408,14 +1612,19 @@ export const elakaRouter = router({
           .limit(1);
         const nb = nbRows[0];
         if (!nb) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Neighborhood not found." });
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Neighborhood not found.",
+          });
         }
 
         // Offset slightly around neighborhood centroid so map pins separate cleanly
         const jitterLat = (Math.random() - 0.5) * 0.008;
         const jitterLng = (Math.random() - 0.5) * 0.008;
-        const finalLat = typeof input.lat === "number" ? input.lat : nb.lat + jitterLat;
-        const finalLng = typeof input.lng === "number" ? input.lng : nb.lng + jitterLng;
+        const finalLat =
+          typeof input.lat === "number" ? input.lat : nb.lat + jitterLat;
+        const finalLng =
+          typeof input.lng === "number" ? input.lng : nb.lng + jitterLng;
 
         const [inserted] = await db
           .insert(localPlaces)
@@ -1464,19 +1673,27 @@ export const elakaRouter = router({
           count: sql<number>`count(*)`,
         })
         .from(chatMessages)
-        .where(and(ne(chatMessages.senderId, uid), eq(chatMessages.isRead, false)))
+        .where(
+          and(ne(chatMessages.senderId, uid), eq(chatMessages.isRead, false)),
+        )
         .groupBy(chatMessages.threadId);
-      const unreadMap = new Map(unreadRows.map((r) => [r.threadId, Number(r.count)]));
+      const unreadMap = new Map(
+        unreadRows.map((r) => [r.threadId, Number(r.count)]),
+      );
 
       return threads.map((t) => {
-        const listing = listingMap.get(t.listingId);
+        const listing =
+          t.listingId === null ? undefined : listingMap.get(t.listingId);
         const peerId = t.buyerId === uid ? t.sellerId : t.buyerId;
         const peer = userMap.get(peerId);
         const nb = listing ? nbMap.get(listing.neighborhoodId) : null;
         return {
           id: t.id,
-          listingId: t.listingId,
-          listingTitle: listing?.title ?? "Neighborhood Item",
+          listingId: t.listingId ?? 0,
+          requestId: t.requestId,
+          listingTitle:
+            listing?.title ??
+            (t.requestId ? "Direct chat" : "Neighborhood Item"),
           listingPriceBdt: listing?.priceBdt ?? 0,
           listingIsFree: listing?.isFree ?? false,
           listingStatus: listing?.status ?? "available",
@@ -1485,7 +1702,8 @@ export const elakaRouter = router({
           peerName: peer?.displayName ?? "Neighbor",
           peerAvatarColor: peer?.avatarColor ?? "#2C99D6",
           peerTrustTenths: peer?.trustScoreTenths ?? 365,
-          lastMessageText: t.lastMessageText || "Tap to start chatting about this item",
+          lastMessageText:
+            t.lastMessageText || "Tap to start chatting about this item",
           lastMessageAt: t.lastMessageAt,
           unreadCount: unreadMap.get(t.id) ?? 0,
         };
@@ -1502,13 +1720,17 @@ export const elakaRouter = router({
           .where(eq(listings.id, input.listingId))
           .limit(1);
         if (listingRows.length === 0) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Listing not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Listing not found.",
+          });
         }
         const listing = listingRows[0]!;
         if (listing.sellerId === ctx.elakaUser.id) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "This is your own listing. Neighbor inquiries will appear in your Chats tab.",
+            message:
+              "This is your own listing. Neighbor inquiries will appear in your Chats tab.",
           });
         }
 
@@ -1541,6 +1763,252 @@ export const elakaRouter = router({
         return { threadId: inserted!.id };
       }),
 
+    lookupUser: elakaProtectedProcedure
+      .input(
+        z.object({
+          publicUserId: z
+            .string()
+            .trim()
+            .regex(/^ELK-\d{6}$/i),
+        }),
+      )
+      .query(async ({ input }) => {
+        const db = await requireDb();
+        const rows = await db
+          .select({
+            id: elakaUsers.id,
+            publicUserId: elakaUsers.publicUserId,
+            displayName: elakaUsers.displayName,
+            avatarColor: elakaUsers.avatarColor,
+            trustScoreTenths: elakaUsers.trustScoreTenths,
+            verifiedAt: elakaUsers.verifiedAt,
+          })
+          .from(elakaUsers)
+          .where(eq(elakaUsers.publicUserId, input.publicUserId.toUpperCase()))
+          .limit(1);
+        return rows[0] ?? null;
+      }),
+
+    sendRequest: elakaProtectedProcedure
+      .input(
+        z.object({
+          recipientPublicUserId: z
+            .string()
+            .trim()
+            .regex(/^ELK-\d{6}$/i),
+          initialMessage: z.string().trim().max(1000).optional(),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        const db = await requireDb();
+        const targetRows = await db
+          .select()
+          .from(elakaUsers)
+          .where(
+            eq(
+              elakaUsers.publicUserId,
+              input.recipientPublicUserId.toUpperCase(),
+            ),
+          )
+          .limit(1);
+        const target = targetRows[0];
+        if (!target)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Elaka user not found.",
+          });
+        if (target.id === ctx.elakaUser.id)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "You cannot send a chat request to yourself.",
+          });
+        const existing = await db
+          .select()
+          .from(chatRequests)
+          .where(
+            and(
+              eq(chatRequests.requesterId, ctx.elakaUser.id),
+              eq(chatRequests.recipientId, target.id),
+              eq(chatRequests.status, "pending"),
+            ),
+          )
+          .limit(1);
+        if (existing.length)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "A chat request is already pending.",
+          });
+        const [inserted] = await db
+          .insert(chatRequests)
+          .values({
+            requesterId: ctx.elakaUser.id,
+            recipientId: target.id,
+            status: "pending",
+            initialMessage: input.initialMessage?.trim() || null,
+          })
+          .$returningId();
+        return {
+          requestId: inserted!.id,
+          status: "pending" as const,
+          recipient: {
+            id: target.id,
+            publicUserId: target.publicUserId,
+            displayName: target.displayName,
+            avatarColor: target.avatarColor,
+            trustScoreTenths: target.trustScoreTenths,
+            verifiedAt: target.verifiedAt,
+          },
+        };
+      }),
+
+    listRequests: elakaProtectedProcedure
+      .input(
+        z
+          .object({
+            direction: z.enum(["incoming", "outgoing", "all"]).default("all"),
+            status: z.enum(["pending", "accepted", "declined"]).optional(),
+          })
+          .optional(),
+      )
+      .query(async ({ ctx, input }) => {
+        const db = await requireDb();
+        const direction = input?.direction ?? "all";
+        const ownership =
+          direction === "incoming"
+            ? eq(chatRequests.recipientId, ctx.elakaUser.id)
+            : direction === "outgoing"
+              ? eq(chatRequests.requesterId, ctx.elakaUser.id)
+              : or(
+                  eq(chatRequests.recipientId, ctx.elakaUser.id),
+                  eq(chatRequests.requesterId, ctx.elakaUser.id),
+                );
+        const conditions = input?.status
+          ? and(ownership, eq(chatRequests.status, input.status))
+          : ownership;
+        const rows = await db
+          .select()
+          .from(chatRequests)
+          .where(conditions)
+          .orderBy(desc(chatRequests.createdAt));
+        const ids = [
+          ...new Set(rows.flatMap((r) => [r.requesterId, r.recipientId])),
+        ];
+        const users = ids.length
+          ? await db
+              .select({
+                id: elakaUsers.id,
+                publicUserId: elakaUsers.publicUserId,
+                displayName: elakaUsers.displayName,
+                avatarColor: elakaUsers.avatarColor,
+                trustScoreTenths: elakaUsers.trustScoreTenths,
+                verifiedAt: elakaUsers.verifiedAt,
+              })
+              .from(elakaUsers)
+              .where(inArray(elakaUsers.id, ids))
+          : [];
+        const userMap = new Map(users.map((u) => [u.id, u]));
+        return rows.map((r) => ({
+          ...r,
+          requester: userMap.get(r.requesterId) ?? null,
+          recipient: userMap.get(r.recipientId) ?? null,
+        }));
+      }),
+
+    respondToRequest: elakaProtectedProcedure
+      .input(
+        z.object({
+          requestId: z.number().int().positive(),
+          status: z.enum(["accepted", "declined"]),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        const db = await requireDb();
+        const rows = await db
+          .select()
+          .from(chatRequests)
+          .where(eq(chatRequests.id, input.requestId))
+          .limit(1);
+        const request = rows[0];
+        if (!request)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Chat request not found.",
+          });
+        if (request.recipientId !== ctx.elakaUser.id)
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Only the recipient can respond to this request.",
+          });
+        if (request.status !== "pending")
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This chat request has already been answered.",
+          });
+        await db
+          .update(chatRequests)
+          .set({ status: input.status })
+          .where(eq(chatRequests.id, request.id));
+        if (input.status === "declined")
+          return { status: "declined" as const, threadId: null };
+        const existing = await db
+          .select()
+          .from(chatThreads)
+          .where(eq(chatThreads.requestId, request.id))
+          .limit(1);
+        if (existing.length)
+          return { status: "accepted" as const, threadId: existing[0]!.id };
+        const [inserted] = await db
+          .insert(chatThreads)
+          .values({
+            requestId: request.id,
+            listingId: null,
+            buyerId: request.requesterId,
+            sellerId: request.recipientId,
+            lastMessageText: request.initialMessage ?? "",
+            lastMessageAt: new Date(),
+          })
+          .$returningId();
+        if (request.initialMessage)
+          await db.insert(chatMessages).values({
+            threadId: inserted!.id,
+            senderId: request.requesterId,
+            body: request.initialMessage,
+            isRead: false,
+          });
+        return { status: "accepted" as const, threadId: inserted!.id };
+      }),
+
+    getDirectThread: elakaProtectedProcedure
+      .input(z.object({ requestId: z.number().int().positive() }))
+      .query(async ({ ctx, input }) => {
+        const db = await requireDb();
+        const rows = await db
+          .select()
+          .from(chatRequests)
+          .where(
+            and(
+              eq(chatRequests.id, input.requestId),
+              or(
+                eq(chatRequests.requesterId, ctx.elakaUser.id),
+                eq(chatRequests.recipientId, ctx.elakaUser.id),
+              ),
+              eq(chatRequests.status, "accepted"),
+            ),
+          )
+          .limit(1);
+        if (!rows.length)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Accepted chat request not found.",
+          });
+        const threads = await db
+          .select({ id: chatThreads.id })
+          .from(chatThreads)
+          .where(eq(chatThreads.requestId, input.requestId))
+          .limit(1);
+        return { threadId: threads[0]?.id ?? null };
+      }),
+
     messages: elakaProtectedProcedure
       .input(z.object({ threadId: z.number().int().positive() }))
       .query(async ({ ctx, input }) => {
@@ -1552,18 +2020,29 @@ export const elakaRouter = router({
           .where(eq(chatThreads.id, input.threadId))
           .limit(1);
         if (threadRows.length === 0) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Chat thread not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Chat thread not found.",
+          });
         }
         const thread = threadRows[0]!;
         if (thread.buyerId !== uid && thread.sellerId !== uid) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Not a participant in this chat." });
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Not a participant in this chat.",
+          });
         }
 
         // Mark incoming messages read
         await db
           .update(chatMessages)
           .set({ isRead: true })
-          .where(and(eq(chatMessages.threadId, thread.id), ne(chatMessages.senderId, uid)));
+          .where(
+            and(
+              eq(chatMessages.threadId, thread.id),
+              ne(chatMessages.senderId, uid),
+            ),
+          );
 
         const msgs = await db
           .select()
@@ -1574,11 +2053,16 @@ export const elakaRouter = router({
         const listingRows = await db
           .select()
           .from(listings)
-          .where(eq(listings.id, thread.listingId))
+          .where(
+            thread.listingId === null
+              ? sql`1 = 0`
+              : eq(listings.id, thread.listingId),
+          )
           .limit(1);
         const listing = listingRows[0] ?? null;
 
-        const peerId = thread.buyerId === uid ? thread.sellerId : thread.buyerId;
+        const peerId =
+          thread.buyerId === uid ? thread.sellerId : thread.buyerId;
         const peerRows = await db
           .select()
           .from(elakaUsers)
@@ -1590,7 +2074,10 @@ export const elakaRouter = router({
           thread: {
             id: thread.id,
             listingId: thread.listingId,
-            listingTitle: listing?.title ?? "Marketplace Item",
+            requestId: thread.requestId,
+            listingTitle:
+              listing?.title ??
+              (thread.requestId ? "Direct chat" : "Marketplace Item"),
             listingPriceBdt: listing?.priceBdt ?? 0,
             listingIsFree: listing?.isFree ?? false,
             listingStatus: listing?.status ?? "available",
@@ -1624,16 +2111,26 @@ export const elakaRouter = router({
           .where(eq(chatThreads.id, input.threadId))
           .limit(1);
         if (threadRows.length === 0) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Chat thread not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Chat thread not found.",
+          });
         }
         const thread = threadRows[0]!;
         if (thread.buyerId !== uid && thread.sellerId !== uid) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Not a participant in this chat." });
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Not a participant in this chat.",
+          });
         }
 
-        const messageBody = input.body?.trim() || (input.imageUrl ? "[Image]" : "");
+        const messageBody =
+          input.body?.trim() || (input.imageUrl ? "[Image]" : "");
         if (!messageBody && !input.imageUrl) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Message text or an image is required." });
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Message text or an image is required.",
+          });
         }
 
         const now = new Date();
@@ -1652,7 +2149,10 @@ export const elakaRouter = router({
         await db
           .update(chatThreads)
           .set({
-            lastMessageText: input.imageUrl && !input.body ? "Photo" : messageBody.slice(0, 240),
+            lastMessageText:
+              input.imageUrl && !input.body
+                ? "Photo"
+                : messageBody.slice(0, 240),
             lastMessageAt: now,
           })
           .where(eq(chatThreads.id, thread.id));

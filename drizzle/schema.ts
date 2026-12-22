@@ -60,10 +60,13 @@ export type Neighborhood = typeof neighborhoods.$inferSelect;
  */
 export const elakaUsers = mysqlTable("elaka_users", {
   id: int("id").autoincrement().primaryKey(),
+  publicUserId: varchar("publicUserId", { length: 10 }).notNull().unique(),
   phone: varchar("phone", { length: 24 }).notNull().unique(),
   deviceId: varchar("deviceId", { length: 128 }).notNull().unique(),
   displayName: varchar("displayName", { length: 80 }).notNull(),
-  avatarColor: varchar("avatarColor", { length: 16 }).default("#2C99D6").notNull(),
+  avatarColor: varchar("avatarColor", { length: 16 })
+    .default("#2C99D6")
+    .notNull(),
   trustScoreTenths: int("trustScoreTenths").default(365).notNull(),
   primaryNeighborhoodId: int("primaryNeighborhoodId").notNull(),
   secondaryNeighborhoodId: int("secondaryNeighborhoodId"),
@@ -78,6 +81,31 @@ export const elakaUsers = mysqlTable("elaka_users", {
 });
 
 export type ElakaUser = typeof elakaUsers.$inferSelect;
+
+/** Private direct-chat requests addressed by stable public user ID. */
+export const chatRequests = mysqlTable(
+  "chat_requests",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    requesterId: int("requesterId").notNull(),
+    recipientId: int("recipientId").notNull(),
+    status: mysqlEnum("status", ["pending", "accepted", "declined"])
+      .default("pending")
+      .notNull(),
+    initialMessage: text("initialMessage"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uniq_chat_request_pair_status").on(
+      table.requesterId,
+      table.recipientId,
+      table.status,
+    ),
+  ],
+);
+
+export type ChatRequest = typeof chatRequests.$inferSelect;
 
 /**
  * Short-lived 6-digit phone OTP verification challenges.
@@ -141,7 +169,9 @@ export const listingFavorites = mysqlTable(
     listingId: int("listingId").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
-  (table) => [uniqueIndex("uniq_user_listing_fav").on(table.userId, table.listingId)],
+  (table) => [
+    uniqueIndex("uniq_user_listing_fav").on(table.userId, table.listingId),
+  ],
 );
 
 /**
@@ -166,7 +196,9 @@ export const communityLikes = mysqlTable(
     postId: int("postId").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
-  (table) => [uniqueIndex("uniq_user_post_like").on(table.userId, table.postId)],
+  (table) => [
+    uniqueIndex("uniq_user_post_like").on(table.userId, table.postId),
+  ],
 );
 
 export const communityComments = mysqlTable("community_comments", {
@@ -204,15 +236,19 @@ export const chatThreads = mysqlTable(
   "chat_threads",
   {
     id: int("id").autoincrement().primaryKey(),
-    listingId: int("listingId").notNull(),
+    listingId: int("listingId"),
+    requestId: int("requestId"),
     buyerId: int("buyerId").notNull(),
     sellerId: int("sellerId").notNull(),
-    lastMessageText: varchar("lastMessageText", { length: 255 }).default("").notNull(),
+    lastMessageText: varchar("lastMessageText", { length: 255 })
+      .default("")
+      .notNull(),
     lastMessageAt: timestamp("lastMessageAt").defaultNow().notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => [
     uniqueIndex("uniq_listing_buyer_thread").on(table.listingId, table.buyerId),
+    uniqueIndex("uniq_direct_request_thread").on(table.requestId),
   ],
 );
 

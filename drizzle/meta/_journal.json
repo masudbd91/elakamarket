@@ -22,6 +22,13 @@
       "when": 1797851982354,
       "tag": "0002_robust_harrier",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1797851982355,
+      "tag": "0003_public_chat_requests",
+      "breakpoints": true
     }
   ]
 }

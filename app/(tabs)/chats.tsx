@@ -1,6 +1,7 @@
 import React from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -33,6 +34,18 @@ export default function ChatsScreen() {
     enabled: Boolean(user),
     refetchInterval: 10_000,
   });
+  const requestsQuery = trpc.elaka.chats.listRequests.useQuery(
+    { direction: "incoming", status: "pending" },
+    { enabled: Boolean(user), refetchInterval: 10_000 },
+  );
+  const respondMutation = trpc.elaka.chats.respondToRequest.useMutation({
+    onSuccess: (result) => {
+      void requestsQuery.refetch();
+      void chatsQuery.refetch();
+      if (result.threadId) router.setParams({ id: String(result.threadId) });
+    },
+    onError: (error) => Alert.alert("Could not update request", error.message),
+  });
 
   if (!user) return null;
 
@@ -42,6 +55,34 @@ export default function ChatsScreen() {
         <Text style={styles.headerTitle}>Chats · চ্যাট</Text>
         <Text style={styles.headerSub}>Safe neighbor-to-neighbor conversations</Text>
       </View>
+
+      {(requestsQuery.data ?? []).length > 0 ? (
+        <View style={styles.requestsPanel}>
+          <Text style={styles.requestsTitle}>Chat Requests · চ্যাট অনুরোধ</Text>
+          {(requestsQuery.data ?? []).map((request) => {
+            const requester = request.requester;
+            if (!requester) return null;
+            return (
+              <View key={request.id} style={styles.requestRow}>
+                <AvatarCircle name={requester.displayName} color={requester.avatarColor} size={40} />
+                <View style={styles.requestMid}>
+                  <Text style={styles.requestName}>{requester.displayName}</Text>
+                  <Text style={styles.requestMeta}>{requester.publicUserId} wants to chat</Text>
+                  {request.initialMessage ? <Text style={styles.requestMessage} numberOfLines={1}>{request.initialMessage}</Text> : null}
+                </View>
+                <View style={styles.requestActions}>
+                  <Pressable onPress={() => respondMutation.mutate({ requestId: request.id, status: "accepted" })} disabled={respondMutation.isPending} style={styles.acceptButton}>
+                    <Text style={styles.acceptText}>Accept</Text>
+                  </Pressable>
+                  <Pressable onPress={() => respondMutation.mutate({ requestId: request.id, status: "declined" })} disabled={respondMutation.isPending} style={styles.declineButton}>
+                    <Text style={styles.declineText}>Decline</Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
 
       {chatsQuery.isLoading ? (
         <View style={styles.centerBox}>
@@ -225,6 +266,27 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     gap: 6,
   },
+  requestsPanel: {
+    marginHorizontal: 14,
+    marginTop: 12,
+    padding: 12,
+    gap: 9,
+    backgroundColor: ELAKA_COLORS.cardWhite,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: ELAKA_COLORS.skyBlueSoft,
+  },
+  requestsTitle: { fontSize: 14.5, fontWeight: "900", color: ELAKA_COLORS.ink },
+  requestRow: { flexDirection: "row", alignItems: "center", gap: 9, paddingTop: 7, borderTopWidth: 1, borderTopColor: ELAKA_COLORS.border },
+  requestMid: { flex: 1, gap: 2 },
+  requestName: { fontSize: 13.5, fontWeight: "800", color: ELAKA_COLORS.ink },
+  requestMeta: { fontSize: 11.5, color: ELAKA_COLORS.muted },
+  requestMessage: { fontSize: 11.5, color: ELAKA_COLORS.inkSecondary },
+  requestActions: { gap: 5, alignItems: "stretch" },
+  acceptButton: { backgroundColor: ELAKA_COLORS.skyBlue, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
+  acceptText: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "800", textAlign: "center" },
+  declineButton: { borderWidth: 1, borderColor: ELAKA_COLORS.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  declineText: { color: ELAKA_COLORS.muted, fontSize: 11.5, fontWeight: "700", textAlign: "center" },
   miniThumb: {
     width: 44,
     height: 44,
