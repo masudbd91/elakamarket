@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ELAKA_COLORS, formatTrustScore, getTrustTier } from "@/shared/elaka";
 import type { ElakaUserProfile } from "@/lib/elaka-context";
+import type { NeighborhoodScope } from "@/lib/elaka-query";
 
 export function AvatarCircle({
   name,
@@ -114,27 +115,30 @@ export function NeighborhoodBar({
   user,
   onOpenNeighborhoods,
   onCycleScope,
+  scopeOverride,
   rightSlot,
 }: {
   user: ElakaUserProfile;
   onOpenNeighborhoods: () => void;
   onCycleScope?: () => void;
+  scopeOverride?: NeighborhoodScope;
   rightSlot?: React.ReactNode;
 }) {
   const primary = user.primaryNeighborhood;
   const secondary = user.secondaryNeighborhood;
+  const activeScope = scopeOverride ?? user.activeScope;
 
   const activeLabel =
-    user.activeScope === "secondary" && secondary
+    activeScope === "secondary" && secondary
       ? secondary.nameEn
-      : user.activeScope === "both" && secondary
+      : activeScope === "both" && secondary
         ? `${primary?.nameEn ?? "Dhaka"} + 1`
         : primary?.nameEn ?? "Select Area";
 
   const activeSub =
-    user.activeScope === "both" && secondary
+    activeScope === "both" && secondary
       ? `${primary?.nameBn ?? ""} · ${secondary.nameBn}`
-      : user.activeScope === "secondary" && secondary
+      : activeScope === "secondary" && secondary
         ? secondary.nameBn
         : primary?.nameBn ?? "";
 
@@ -167,9 +171,9 @@ export function NeighborhoodBar({
             style={({ pressed }) => [styles.scopeChip, pressed && { opacity: 0.8 }]}
           >
             <Text style={styles.scopeChipText}>
-              {user.activeScope === "both"
+              {activeScope === "both"
                 ? "2 Areas"
-                : user.activeScope === "primary"
+                : activeScope === "primary"
                   ? "Area 1"
                   : "Area 2"}
             </Text>

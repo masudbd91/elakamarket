@@ -19,6 +19,7 @@ import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useElaka, type ElakaUserProfile } from "@/lib/elaka-context";
 import { buildGoogleMapsDirectionsUrl } from "@/lib/elaka-location";
 import { trpc } from "@/lib/trpc";
+import { parseScope, useElakaWebQuery } from "@/lib/elaka-query";
 import { ELAKA_COLORS, formatDistance, PLACE_CATEGORIES } from "@/shared/elaka";
 
 export default function NearbyScreen() {
@@ -33,8 +34,12 @@ export default function NearbyScreen() {
     requestLiveLocation,
   } = useElaka();
 
-  const [category, setCategory] = useState("all");
-  const [useLiveGps, setUseLiveGps] = useState(true);
+  const { params, setQueryParams } = useElakaWebQuery();
+  const urlScope = parseScope(params.scope);
+  const [category, setCategory] = useState(
+    typeof params.category === "string" ? params.category : "all",
+  );
+  const [useLiveGps, setUseLiveGps] = useState(params.mode !== "saved");
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const hasAutoPrompted = useRef(false);
@@ -77,7 +82,7 @@ export default function NearbyScreen() {
       lat: liveCoords?.lat,
       lng: liveCoords?.lng,
       useLiveCoords: activeLiveMode,
-      scope: user?.activeScope,
+      scope: urlScope ?? user?.activeScope,
       category,
     },
     { enabled: Boolean(user) },
@@ -113,11 +118,13 @@ export default function NearbyScreen() {
       secondaryNeighborhoodId: user.secondaryNeighborhoodId,
       activeScope: nextScope,
     });
-    updateLocalUser(updated as ElakaUserProfile);
+      updateLocalUser(updated as ElakaUserProfile);
+      setQueryParams({ scope: nextScope });
   };
 
   const handleRequestGps = async () => {
     setUseLiveGps(true);
+    setQueryParams({ mode: "live" });
     const coords = await requestLiveLocation();
     if (coords) {
       setSelectedPlaceId(null);
@@ -142,6 +149,7 @@ export default function NearbyScreen() {
     <ScreenContainer edges={["top", "left", "right"]}>
       <NeighborhoodBar
         user={user}
+        scopeOverride={urlScope}
         onOpenNeighborhoods={() => router.push("/neighborhoods")}
         onCycleScope={handleCycleScope}
         rightSlot={
@@ -189,6 +197,7 @@ export default function NearbyScreen() {
           <Pressable
             onPress={() => {
               setUseLiveGps(true);
+              setQueryParams({ mode: "live" });
               setSelectedPlaceId(null);
             }}
             style={({ pressed }) => [
@@ -210,6 +219,7 @@ export default function NearbyScreen() {
           <Pressable
             onPress={() => {
               setUseLiveGps(false);
+              setQueryParams({ mode: "saved" });
               setSelectedPlaceId(null);
             }}
             style={({ pressed }) => [
@@ -258,7 +268,10 @@ export default function NearbyScreen() {
             return (
               <Pressable
                 key={c.id}
-                onPress={() => setCategory(c.id)}
+                onPress={() => {
+                  setCategory(c.id);
+                  setQueryParams({ category: c.id === "all" ? undefined : c.id });
+                }}
                 style={({ pressed }) => [
                   styles.chip,
                   active && styles.chipActive,

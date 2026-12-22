@@ -17,6 +17,7 @@ import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useElaka, type ElakaUserProfile } from "@/lib/elaka-context";
 import { resolveAssetUrl } from "@/lib/elaka-device";
 import { trpc } from "@/lib/trpc";
+import { parseScope, useElakaWebQuery } from "@/lib/elaka-query";
 import {
   COMMUNITY_TOPICS,
   ELAKA_COLORS,
@@ -27,7 +28,11 @@ import {
 export default function CommunityScreen() {
   const router = useRouter();
   const { user, updateLocalUser } = useElaka();
-  const [topic, setTopic] = useState("all");
+  const { params, setQueryParams } = useElakaWebQuery();
+  const urlScope = parseScope(params.scope);
+  const [topic, setTopic] = useState(
+    typeof params.topic === "string" ? params.topic : "all",
+  );
 
   const utils = trpc.useUtils();
   const updateNbMutation = trpc.elaka.neighborhoods.update.useMutation();
@@ -36,7 +41,7 @@ export default function CommunityScreen() {
   });
 
   const feedQuery = trpc.elaka.community.feed.useQuery(
-    { scope: user?.activeScope, topic },
+    { scope: urlScope ?? user?.activeScope, topic },
     { enabled: Boolean(user) },
   );
 
@@ -55,7 +60,8 @@ export default function CommunityScreen() {
       secondaryNeighborhoodId: user.secondaryNeighborhoodId,
       activeScope: nextScope,
     });
-    updateLocalUser(updated as ElakaUserProfile);
+      updateLocalUser(updated as ElakaUserProfile);
+      setQueryParams({ scope: nextScope });
   };
 
   const getTopicMeta = (id: string) =>
@@ -65,6 +71,7 @@ export default function CommunityScreen() {
     <ScreenContainer edges={["top", "left", "right"]}>
       <NeighborhoodBar
         user={user}
+        scopeOverride={urlScope}
         onOpenNeighborhoods={() => router.push("/neighborhoods")}
         onCycleScope={handleCycleScope}
         rightSlot={
@@ -85,7 +92,10 @@ export default function CommunityScreen() {
             return (
               <Pressable
                 key={t.id}
-                onPress={() => setTopic(t.id)}
+                onPress={() => {
+                  setTopic(t.id);
+                  setQueryParams({ topic: t.id === "all" ? undefined : t.id });
+                }}
                 style={({ pressed }) => [
                   styles.chip,
                   active && styles.chipActive,

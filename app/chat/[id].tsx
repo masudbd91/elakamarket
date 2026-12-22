@@ -37,7 +37,7 @@ export default function ChatRoomScreen() {
     { threadId },
     {
       enabled: Number.isFinite(threadId) && threadId > 0,
-      refetchInterval: 5_000,
+      refetchInterval: 3_000,
     },
   );
 

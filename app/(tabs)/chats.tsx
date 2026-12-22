@@ -6,10 +6,11 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { AvatarCircle } from "@/components/elaka-ui";
 import { IconSymbol } from "@/components/ui/icon-symbol";
@@ -21,6 +22,9 @@ import { ELAKA_COLORS, formatBdt, formatRelativeTime } from "@/shared/elaka";
 export default function ChatsScreen() {
   const router = useRouter();
   const { user } = useElaka();
+  const { width } = useWindowDimensions();
+  const { id: selectedId } = useLocalSearchParams<{ id?: string }>();
+  const isWideWeb = width >= 900;
 
   const chatsQuery = trpc.elaka.chats.list.useQuery(undefined, {
     enabled: Boolean(user),
@@ -44,7 +48,7 @@ export default function ChatsScreen() {
         <FlatList
           data={chatsQuery.data ?? []}
           keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, isWideWeb && styles.wideListContent]}
           refreshControl={
             <RefreshControl
               refreshing={chatsQuery.isRefetching}
@@ -76,10 +80,15 @@ export default function ChatsScreen() {
             const thumb = resolveAssetUrl(item.listingImageUrl);
             return (
               <Pressable
-                onPress={() =>
-                  router.push({ pathname: "/chat/[id]", params: { id: String(item.id) } })
-                }
-                style={({ pressed }) => [styles.threadCard, pressed && { opacity: 0.9 }]}
+                onPress={() => {
+                  if (isWideWeb) router.setParams({ id: String(item.id) });
+                  router.push({ pathname: "/chat/[id]", params: { id: String(item.id) } });
+                }}
+                style={({ pressed }) => [
+                  styles.threadCard,
+                  selectedId === String(item.id) && styles.threadCardSelected,
+                  pressed && { opacity: 0.9 },
+                ]}
               >
                 <AvatarCircle name={item.peerName} color={item.peerAvatarColor} size={46} />
 
@@ -148,6 +157,10 @@ const styles = StyleSheet.create({
     gap: 10,
     flexGrow: 1,
   },
+  wideListContent: {
+    maxWidth: 620,
+    alignSelf: "stretch",
+  },
   threadCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -157,6 +170,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ELAKA_COLORS.border,
     gap: 12,
+  },
+  threadCardSelected: {
+    borderColor: ELAKA_COLORS.skyBlue,
+    borderWidth: 1.5,
   },
   threadMid: {
     flex: 1,

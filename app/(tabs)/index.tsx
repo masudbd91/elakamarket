@@ -18,6 +18,7 @@ import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useElaka, type ElakaUserProfile } from "@/lib/elaka-context";
 import { resolveAssetUrl } from "@/lib/elaka-device";
 import { trpc } from "@/lib/trpc";
+import { parseScope, useElakaWebQuery } from "@/lib/elaka-query";
 import {
   ELAKA_COLORS,
   formatBdt,
@@ -29,10 +30,16 @@ import {
 export default function HomeMarketplaceScreen() {
   const router = useRouter();
   const { user, updateLocalUser } = useElaka();
-  const [category, setCategory] = useState<string>("all");
+  const { params, setQueryParams } = useElakaWebQuery();
+  const urlScope = parseScope(params.scope);
+  const [category, setCategory] = useState<string>(
+    typeof params.category === "string" ? params.category : "all",
+  );
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchText, setSearchText] = useState("");
-  const [under5k, setUnder5k] = useState(false);
+  const [searchText, setSearchText] = useState(
+    typeof params.search === "string" ? params.search : "",
+  );
+  const [under5k, setUnder5k] = useState(params.maxPrice === "5000");
 
   const utils = trpc.useUtils();
   const updateNbMutation = trpc.elaka.neighborhoods.update.useMutation();
@@ -44,7 +51,7 @@ export default function HomeMarketplaceScreen() {
 
   const feedQuery = trpc.elaka.listings.feed.useQuery(
     {
-      scope: user?.activeScope,
+      scope: urlScope ?? user?.activeScope,
       category,
       search: searchText.trim() || undefined,
       maxPrice: under5k ? 5000 : undefined,
@@ -69,6 +76,7 @@ export default function HomeMarketplaceScreen() {
         activeScope: nextScope,
       });
       updateLocalUser(updated as ElakaUserProfile);
+      setQueryParams({ scope: nextScope });
     } catch {
       // Ignore transient error
     }
@@ -78,6 +86,7 @@ export default function HomeMarketplaceScreen() {
     <ScreenContainer edges={["top", "left", "right"]}>
       <NeighborhoodBar
         user={user}
+        scopeOverride={urlScope}
         onOpenNeighborhoods={() => router.push("/neighborhoods")}
         onCycleScope={handleCycleScope}
         rightSlot={
@@ -107,14 +116,22 @@ export default function HomeMarketplaceScreen() {
           <IconSymbol name="magnifyingglass" size={18} color={ELAKA_COLORS.muted} />
           <TextInput
             value={searchText}
-            onChangeText={setSearchText}
+            onChangeText={(value) => {
+              setSearchText(value);
+              setQueryParams({ search: value.trim() || undefined });
+            }}
             placeholder="Search bicycle, phone, Jamdani, IPS, desk..."
             placeholderTextColor={ELAKA_COLORS.muted}
             style={styles.searchInput}
             autoFocus
           />
           {searchText.length > 0 ? (
-            <Pressable onPress={() => setSearchText("")}>
+            <Pressable
+              onPress={() => {
+                setSearchText("");
+                setQueryParams({ search: undefined });
+              }}
+            >
               <IconSymbol name="xmark" size={18} color={ELAKA_COLORS.muted} />
             </Pressable>
           ) : null}
@@ -128,7 +145,11 @@ export default function HomeMarketplaceScreen() {
           contentContainerStyle={styles.chipsScroll}
         >
           <Pressable
-            onPress={() => setUnder5k((v) => !v)}
+            onPress={() => {
+              const next = !under5k;
+              setUnder5k(next);
+              setQueryParams({ maxPrice: next ? "5000" : undefined });
+            }}
             style={({ pressed }) => [
               styles.chip,
               under5k && {
@@ -146,7 +167,10 @@ export default function HomeMarketplaceScreen() {
             return (
               <Pressable
                 key={cat.id}
-                onPress={() => setCategory(cat.id)}
+                onPress={() => {
+                  setCategory(cat.id);
+                  setQueryParams({ category: cat.id === "all" ? undefined : cat.id });
+                }}
                 style={({ pressed }) => [
                   styles.chip,
                   active && styles.chipActive,
