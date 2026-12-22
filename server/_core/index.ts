@@ -1,6 +1,8 @@
 import "dotenv/config";
 import express from "express";
+import fs from "fs";
 import { createServer } from "http";
+import path from "path";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { registerStorageProxy } from "./storageProxy";
@@ -28,7 +30,7 @@ h1{margin:0 0 6px;font-size:28px}h2{color:#176a9b;margin-top:28px}section{backgr
 a{color:#176a9b}small{color:#5d6b7a}.brand{font-size:18px;font-weight:700}
 </style></head><body><main><header><div class="brand">Elaka (এলাকা)</div><h1>${title}</h1><small style="color:#eaf6ff">Bangladesh hyper-local marketplace and community</small></header>${content}<p><a href="/legal">Privacy, Terms &amp; Safety</a></p></main></body></html>`;
 
-  app.get(["/", "/legal", "/privacy"], (_req, res) => {
+  app.get(["/legal", "/privacy"], (_req, res) => {
     res.type("html").send(legalPage("Privacy Policy", `
       <section><h2>Privacy Policy &amp; Data Safety</h2>
       <p>Elaka collects the minimum information needed to run a trusted hyper-local marketplace in Bangladesh: your verified Bangladeshi mobile number, display name, up to two nearby neighborhoods, and the listings, community posts, photos, and messages you choose to publish.</p>
@@ -71,6 +73,21 @@ a{color:#176a9b}small{color:#5d6b7a}.brand{font-size:18px;font-weight:700}
       createContext,
     }),
   );
+
+  const webDist = path.join(process.cwd(), "web-dist");
+  app.use(express.static(webDist, { extensions: ["html"], index: "index.html" }));
+  app.get("*", (req, res, next) => {
+    if (req.path.startsWith("/api/") || req.path.startsWith("/manus-storage/")) {
+      next();
+      return;
+    }
+    const indexFile = path.join(webDist, "index.html");
+    if (fs.existsSync(indexFile)) {
+      res.sendFile(indexFile);
+      return;
+    }
+    next();
+  });
 
   const port = parseInt(process.env.PORT || "3000");
   server.listen(port, () => {

@@ -36,6 +36,12 @@
 - **Backend Server**: Express + tRPC v11 (`server/`), Drizzle ORM (`drizzle/schema.ts`), Managed MySQL (`DATABASE_URL`), Manus Storage (`server/storage.ts` -> `/manus-storage/public/...`).
 - **Ports**: Fixed Expo Metro/Web on `8081` and API server on `3000`.
 
+### Responsive Web Shell
+- The browser client reuses the existing Expo Router screens and tRPC data layer; it does not create a second backend, database, SMS adapter, or account system.
+- At widths of 900px and above, `app/(tabs)/_layout.tsx` renders a persistent Elaka sidebar, bilingual navigation labels, a desktop action bar, and a centered content canvas.
+- Below 900px, the browser uses a compact bottom navigation bar so the web experience remains comfortable on phones while retaining native Android/iOS tabs unchanged.
+- The production Express container generates the Expo web bundle into `web-dist`, serves browser routes from the same `www.elakamarket.com` origin, and keeps `/api/*`, storage, and legal routes available.
+
 ### Identity & 1-Device-1-Phone Architecture
 - On first launch, the device generates a persistent random `deviceId` stored in `expo-secure-store` (native) or `localStorage` (web).
 - Onboarding requires a valid Bangladeshi mobile number (`+8801[3-9]XXXXXXXX`) verified via a 6-digit OTP (`phoneOtps` table).

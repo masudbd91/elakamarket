@@ -3,6 +3,7 @@
 ## Core Product Identity
 - **Product Name**: Elaka (এলাকা) — a hyper-local marketplace and community mobile app built specifically for Bangladesh.
 - **Visual Identity**: Primary Sky Blue (`#2C99D6`), Canvas Cloud White (`#F8FAFC`), Accent Scarlet Red (`#EB2F33`), with Bangla-friendly bilingual UI copy and BDT (`৳`) pricing.
+- **Web Availability**: The same Elaka experience must be usable from a phone, tablet, laptop, or desktop browser without requiring an app download.
 
 ## Functional Requirements
 1. **Phone-Number Only, Once-Per-Device Identity**:
@@ -37,3 +38,10 @@
 8. **Google Play Store Launch Preparation**:
    - Complete Android manifest/config metadata (`version`, `versionCode`, minimal permissions, adaptive launcher icons, splash screen, `logoUrl`).
    - Deliver a clear, step-by-step Play Store publishing guide (`PLAY_STORE_GUIDE.md`) covering Manus Dashboard AAB build, Bangladesh SMS gateway hookup, Play Console setup, Data Safety declarations, closed testing, and production release.
+
+## Web Version Requirements
+9. **Responsive Web Shell**:
+   - Use the same phone OTP identity, neighborhoods, marketplace, community, nearby map, chat, media storage, and account deletion capabilities as the Android app.
+   - Use a desktop sidebar at wide widths and a mobile web bottom navigation at narrow widths.
+   - Keep public legal pages available at `/privacy`, `/terms`, and `/account-deletion` on `www.elakamarket.com`.
+   - Preserve the Elaka brand colors, bilingual labels, distance tags, BDT formatting, and verified-neighbor trust cues.
