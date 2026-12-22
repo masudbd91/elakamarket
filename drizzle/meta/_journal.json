@@ -57,6 +57,13 @@
       "when": 1797851982359,
       "tag": "0007_elaka_session_token_hash",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1797851982360,
+      "tag": "0008_moderation_audit_logs",
+      "breakpoints": true
     }
   ]
 }

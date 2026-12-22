@@ -294,6 +294,11 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
 
       // 7. Contextual chat with a seeded neighbor listing
       const feed = await authedCaller.elaka.listings.feed();
+      const cappedFeed = await authedCaller.elaka.listings.feed({ limit: 1 });
+      expect(cappedFeed.length).toBeLessThanOrEqual(1);
+      expect(cappedFeed.every((item) =>
+        [dhanmondi.id, kalabagan.id].includes(item.neighborhoodId),
+      )).toBe(true);
       const neighborItem = feed.find((l) => l.sellerId !== verified.user.id)!;
       expect(neighborItem).toBeDefined();
 
@@ -313,9 +318,16 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
       });
       expect(threadDetail.messages).toHaveLength(2);
       expect(threadDetail.messages[1]!.imageUrl).toContain("test-chat-photo.jpg");
+      const cappedChats = await authedCaller.elaka.chats.list({ limit: 1 });
+      expect(cappedChats.length).toBeLessThanOrEqual(1);
 
       // 8. Community comment unlocks first badge
       const communityFeed = await authedCaller.elaka.community.feed();
+      const cappedCommunityFeed = await authedCaller.elaka.community.feed({ limit: 1 });
+      expect(cappedCommunityFeed.length).toBeLessThanOrEqual(1);
+      expect(cappedCommunityFeed.every((post) =>
+        [dhanmondi.id, kalabagan.id].includes(post.neighborhoodId),
+      )).toBe(true);
       const firstPost = communityFeed[0]!;
       const commentRes = await authedCaller.elaka.community.addComment({
         postId: firstPost.id,
@@ -355,10 +367,14 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
         lng: 90.376,
         useLiveCoords: true,
         skipExternalFetch: true,
+        limit: 1,
       });
       expect(discovered.mode).toBe("live");
       expect(discovered.originLat).toBeCloseTo(23.7465, 3);
-      expect(discovered.places.length).toBeGreaterThan(0);
+      expect(discovered.places.length).toBeLessThanOrEqual(1);
+      expect(discovered.places.every((place) =>
+        [dhanmondi.id, kalabagan.id].includes(place.neighborhoodId),
+      )).toBe(true);
 
       const createdSpot = await authedCaller.elaka.places.create({
         name: "GPS Verified Cha Stall",

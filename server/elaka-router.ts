@@ -1,6 +1,17 @@
 import crypto from "crypto";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import {
   chatMessages,
@@ -45,6 +56,9 @@ const OTP_REQUEST_WINDOW_MS = 60 * 60 * 1000;
 const OTP_INVALID_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const OTP_INVALID_ATTEMPT_LIMIT = 5;
 const MAX_INVALID_OTP_ATTEMPT_KEYS = 10_000;
+const MAX_FEED_PAGE_SIZE = 100;
+const DEFAULT_FEED_PAGE_SIZE = 50;
+const MAX_CHAT_PAGE_SIZE = 100;
 
 type InvalidOtpAttempt = {
   count: number;
@@ -204,8 +218,7 @@ function requireConnectedNeighborhood(
   if (!connectedIds.includes(neighborhoodId)) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message:
-        "You can only use your verified connected neighborhoods.",
+      message: "You can only use your verified connected neighborhoods.",
     });
   }
 }
@@ -280,7 +293,10 @@ export function hashOtpCode(code: string): string {
   return crypto.createHash("sha256").update(code, "utf8").digest("hex");
 }
 
-export function otpCodeMatches(storedCode: string, suppliedCode: string): boolean {
+export function otpCodeMatches(
+  storedCode: string,
+  suppliedCode: string,
+): boolean {
   const suppliedHash = hashOtpCode(suppliedCode.trim());
   const expected = /^[a-f0-9]{64}$/i.test(storedCode)
     ? storedCode.toLowerCase()
@@ -321,15 +337,19 @@ export async function sendOtpSmsOrPreview(
   const smsUrl = process.env.BANGLADESH_SMS_API_URL;
   const smsKey = process.env.BANGLADESH_SMS_API_KEY;
   if (!smsUrl || !smsKey) {
-    if (isPreviewOtpAllowed()) return { deliveryMode: "preview", previewCode: code };
+    if (isPreviewOtpAllowed())
+      return { deliveryMode: "preview", previewCode: code };
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
-      message: "Verification service is temporarily unavailable. Please try again later.",
+      message:
+        "Verification service is temporarily unavailable. Please try again later.",
     });
   }
 
   try {
-    const normalizedUrl = /^https?:\/\//i.test(smsUrl) ? smsUrl : `https://${smsUrl}`;
+    const normalizedUrl = /^https?:\/\//i.test(smsUrl)
+      ? smsUrl
+      : `https://${smsUrl}`;
     const infobipUrl = /\.api\.infobip\.com\/?$/i.test(normalizedUrl)
       ? `${normalizedUrl.replace(/\/+$/, "")}/sms/3/messages`
       : normalizedUrl;
@@ -361,10 +381,12 @@ export async function sendOtpSmsOrPreview(
     console.warn("[Elaka SMS] SMS gateway error:", err);
   }
 
-  if (isPreviewOtpAllowed()) return { deliveryMode: "preview", previewCode: code };
+  if (isPreviewOtpAllowed())
+    return { deliveryMode: "preview", previewCode: code };
   throw new TRPCError({
     code: "INTERNAL_SERVER_ERROR",
-    message: "Verification service is temporarily unavailable. Please try again later.",
+    message:
+      "Verification service is temporarily unavailable. Please try again later.",
   });
 }
 
@@ -884,7 +906,8 @@ export const elakaRouter = router({
         if (affectedRows !== 1) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "Invalid or expired 6-digit verification code. Please request a new code.",
+            message:
+              "Invalid or expired 6-digit verification code. Please request a new code.",
           });
         }
 
@@ -975,7 +998,9 @@ export const elakaRouter = router({
         const ownedThreadRows = await tx
           .select({ id: chatThreads.id })
           .from(chatThreads)
-          .where(or(eq(chatThreads.buyerId, uid), eq(chatThreads.sellerId, uid)));
+          .where(
+            or(eq(chatThreads.buyerId, uid), eq(chatThreads.sellerId, uid)),
+          );
         const threadIds = ownedThreadRows.map((row) => row.id);
         if (threadIds.length) {
           const ownedMessageRows = await tx
@@ -988,39 +1013,88 @@ export const elakaRouter = router({
           }
           await tx
             .delete(userReports)
-            .where(and(eq(userReports.targetType, "chat"), inArray(userReports.targetId, threadIds)));
-          await tx.delete(chatMessages).where(inArray(chatMessages.threadId, threadIds));
-          await tx.delete(chatThreads).where(inArray(chatThreads.id, threadIds));
+            .where(
+              and(
+                eq(userReports.targetType, "chat"),
+                inArray(userReports.targetId, threadIds),
+              ),
+            );
+          await tx
+            .delete(chatMessages)
+            .where(inArray(chatMessages.threadId, threadIds));
+          await tx
+            .delete(chatThreads)
+            .where(inArray(chatThreads.id, threadIds));
         }
 
         if (listingIds.length) {
           await tx
             .delete(userReports)
-            .where(and(eq(userReports.targetType, "listing"), inArray(userReports.targetId, listingIds)));
-          await tx.delete(listingFavorites).where(inArray(listingFavorites.listingId, listingIds));
+            .where(
+              and(
+                eq(userReports.targetType, "listing"),
+                inArray(userReports.targetId, listingIds),
+              ),
+            );
+          await tx
+            .delete(listingFavorites)
+            .where(inArray(listingFavorites.listingId, listingIds));
         }
         if (postIds.length) {
           await tx
             .delete(userReports)
-            .where(and(eq(userReports.targetType, "post"), inArray(userReports.targetId, postIds)));
-          await tx.delete(communityLikes).where(inArray(communityLikes.postId, postIds));
-          await tx.delete(communityComments).where(inArray(communityComments.postId, postIds));
+            .where(
+              and(
+                eq(userReports.targetType, "post"),
+                inArray(userReports.targetId, postIds),
+              ),
+            );
+          await tx
+            .delete(communityLikes)
+            .where(inArray(communityLikes.postId, postIds));
+          await tx
+            .delete(communityComments)
+            .where(inArray(communityComments.postId, postIds));
         }
 
-        await tx.delete(chatRequests).where(or(eq(chatRequests.requesterId, uid), eq(chatRequests.recipientId, uid)));
-        await tx.delete(userBlocks).where(or(eq(userBlocks.blockerId, uid), eq(userBlocks.blockedId, uid)));
-        await tx.delete(userReports).where(or(
-          eq(userReports.reporterId, uid),
-          and(eq(userReports.targetType, "user"), eq(userReports.targetId, uid)),
-        ));
-        await tx.delete(listingFavorites).where(eq(listingFavorites.userId, uid));
+        await tx
+          .delete(chatRequests)
+          .where(
+            or(
+              eq(chatRequests.requesterId, uid),
+              eq(chatRequests.recipientId, uid),
+            ),
+          );
+        await tx
+          .delete(userBlocks)
+          .where(
+            or(eq(userBlocks.blockerId, uid), eq(userBlocks.blockedId, uid)),
+          );
+        await tx
+          .delete(userReports)
+          .where(
+            or(
+              eq(userReports.reporterId, uid),
+              and(
+                eq(userReports.targetType, "user"),
+                eq(userReports.targetId, uid),
+              ),
+            ),
+          );
+        await tx
+          .delete(listingFavorites)
+          .where(eq(listingFavorites.userId, uid));
         await tx.delete(communityLikes).where(eq(communityLikes.userId, uid));
-        await tx.delete(communityComments).where(eq(communityComments.authorId, uid));
+        await tx
+          .delete(communityComments)
+          .where(eq(communityComments.authorId, uid));
         await tx.delete(communityPosts).where(eq(communityPosts.authorId, uid));
         await tx.delete(listings).where(eq(listings.sellerId, uid));
         await tx.delete(localPlaces).where(eq(localPlaces.addedByUserId, uid));
         await tx.delete(elakaSessions).where(eq(elakaSessions.userId, uid));
-        await tx.delete(phoneOtps).where(eq(phoneOtps.deviceId, ctx.elakaUser.deviceId));
+        await tx
+          .delete(phoneOtps)
+          .where(eq(phoneOtps.deviceId, ctx.elakaUser.deviceId));
         await tx.delete(elakaUsers).where(eq(elakaUsers.id, uid));
       });
 
@@ -1204,7 +1278,12 @@ export const elakaRouter = router({
           base64Data: z.string().min(20),
           contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
           fileName: z.string().max(120).optional(),
-          maxBytes: z.number().int().min(100_000).max(5 * 1024 * 1024).optional(),
+          maxBytes: z
+            .number()
+            .int()
+            .min(100_000)
+            .max(5 * 1024 * 1024)
+            .optional(),
         }),
       )
       .mutation(async ({ ctx, input }) => {
@@ -1299,10 +1378,6 @@ export const elakaRouter = router({
 
         const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input?.scope);
 
-        let rows = await db
-          .select()
-          .from(listings)
-          .orderBy(desc(listings.createdAt));
         const blockedSellerIds = new Set(
           (
             await db
@@ -1321,46 +1396,47 @@ export const elakaRouter = router({
             b.blockerId === ctx.elakaUser.id ? [b.blockedId] : [b.blockerId],
           ),
         );
-        if (!input?.mineOnly && !input?.savedOnly)
-          rows = rows.filter((r) => !blockedSellerIds.has(r.sellerId));
-
-        if (input?.mineOnly) {
-          rows = rows.filter((r) => r.sellerId === ctx.elakaUser.id);
-        } else if (input?.savedOnly) {
-          rows = rows.filter((r) => myFavSet.has(r.id));
-        } else {
-          // Show listings in user's connected neighborhood(s) first; if none exist in that area yet,
-          // include nearest Dhaka/Bangladesh items clearly tagged with their real distance so feed is never empty.
-          const scoped = rows.filter((r) =>
-            targetIds.includes(r.neighborhoodId),
+        const conditions = [];
+        if (input?.mineOnly)
+          conditions.push(eq(listings.sellerId, ctx.elakaUser.id));
+        else if (input?.savedOnly)
+          conditions.push(
+            sql`exists (select 1 from listing_favorites lf where lf.listingId = ${listings.id} and lf.userId = ${ctx.elakaUser.id})`,
           );
-          rows = scoped.length > 0 ? scoped : rows;
-        }
-
+        else conditions.push(inArray(listings.neighborhoodId, targetIds));
+        if (!input?.mineOnly && !input?.savedOnly && blockedSellerIds.size)
+          conditions.push(
+            sql`not (${inArray(listings.sellerId, [...blockedSellerIds])})`,
+          );
         if (input?.category && input.category !== "all") {
-          if (input.category === "free") {
-            rows = rows.filter((r) => r.isFree || r.category === "free");
-          } else {
-            rows = rows.filter((r) => r.category === input.category);
-          }
-        }
-        if (input?.freeOnly) {
-          rows = rows.filter((r) => r.isFree);
-        }
-        if (input?.maxPrice) {
-          rows = rows.filter((r) => r.priceBdt <= input.maxPrice!);
-        }
-        if (input?.search?.trim()) {
-          const q = input.search.trim().toLowerCase();
-          rows = rows.filter(
-            (r) =>
-              r.title.toLowerCase().includes(q) ||
-              r.description.toLowerCase().includes(q) ||
-              r.meetupLandmark.toLowerCase().includes(q),
+          conditions.push(
+            input.category === "free"
+              ? sql`(${listings.isFree} = true or ${listings.category} = 'free')`
+              : eq(listings.category, input.category),
           );
         }
+        if (input?.freeOnly) conditions.push(eq(listings.isFree, true));
+        if (input?.maxPrice)
+          conditions.push(sql`${listings.priceBdt} <= ${input.maxPrice}`);
+        if (input?.search?.trim()) {
+          const q = `%${input.search.trim()}%`;
+          conditions.push(
+            sql`(${listings.title} like ${q} or ${listings.description} like ${q} or ${listings.meetupLandmark} like ${q})`,
+          );
+        }
+        const rows = await db
+          .select()
+          .from(listings)
+          .where(and(...conditions))
+          .orderBy(desc(listings.createdAt), desc(listings.id))
+          .limit(
+            Math.min(
+              input?.limit ?? DEFAULT_FEED_PAGE_SIZE,
+              MAX_FEED_PAGE_SIZE,
+            ),
+          );
 
-        return rows.slice(0, input?.limit ?? 50).map((item) => {
+        return rows.map((item) => {
           const itemNb = nbMap.get(item.neighborhoodId);
           const seller = userMap.get(item.sellerId);
           const distanceKm = itemNb
@@ -1693,10 +1769,6 @@ export const elakaRouter = router({
         );
 
         const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input?.scope);
-        let rows = await db
-          .select()
-          .from(communityPosts)
-          .orderBy(desc(communityPosts.createdAt));
         const blockedAuthorIds = new Set(
           (
             await db
@@ -1715,23 +1787,30 @@ export const elakaRouter = router({
             b.blockerId === ctx.elakaUser.id ? [b.blockedId] : [b.blockerId],
           ),
         );
-        if (!input?.mineOnly)
-          rows = rows.filter((p) => !blockedAuthorIds.has(p.authorId));
-
-        if (input?.mineOnly) {
-          rows = rows.filter((p) => p.authorId === ctx.elakaUser.id);
-        } else {
-          const scoped = rows.filter((p) =>
-            targetIds.includes(p.neighborhoodId),
+        const conditions = [
+          input?.mineOnly
+            ? eq(communityPosts.authorId, ctx.elakaUser.id)
+            : inArray(communityPosts.neighborhoodId, targetIds),
+        ];
+        if (!input?.mineOnly && blockedAuthorIds.size)
+          conditions.push(
+            sql`not (${inArray(communityPosts.authorId, [...blockedAuthorIds])})`,
           );
-          rows = scoped.length > 0 ? scoped : rows;
-        }
+        if (input?.topic && input.topic !== "all")
+          conditions.push(eq(communityPosts.topic, input.topic));
+        const rows = await db
+          .select()
+          .from(communityPosts)
+          .where(and(...conditions))
+          .orderBy(desc(communityPosts.createdAt), desc(communityPosts.id))
+          .limit(
+            Math.min(
+              input?.limit ?? DEFAULT_FEED_PAGE_SIZE,
+              MAX_FEED_PAGE_SIZE,
+            ),
+          );
 
-        if (input?.topic && input.topic !== "all") {
-          rows = rows.filter((p) => p.topic === input.topic);
-        }
-
-        return rows.slice(0, input?.limit ?? 50).map((p) => {
+        return rows.map((p) => {
           const nb = nbMap.get(p.neighborhoodId);
           const author = userMap.get(p.authorId);
           return {
@@ -1963,13 +2042,15 @@ export const elakaRouter = router({
         const refLng = input?.userLng ?? originNb.lng;
         const targetIds = getTargetNeighborhoodIds(ctx.elakaUser, input?.scope);
 
-        let rows = await db.select().from(localPlaces);
-        const scoped = rows.filter((p) => targetIds.includes(p.neighborhoodId));
-        rows = scoped.length > 0 ? scoped : rows;
-
-        if (input?.category && input.category !== "all") {
-          rows = rows.filter((p) => p.category === input.category);
-        }
+        const conditions = [inArray(localPlaces.neighborhoodId, targetIds)];
+        if (input?.category && input.category !== "all")
+          conditions.push(eq(localPlaces.category, input.category));
+        const rows = await db
+          .select()
+          .from(localPlaces)
+          .where(and(...conditions))
+          .orderBy(localPlaces.createdAt, localPlaces.id)
+          .limit(MAX_FEED_PAGE_SIZE);
 
         return rows
           .map((p) => {
@@ -2000,6 +2081,12 @@ export const elakaRouter = router({
           scope: z.enum(["primary", "secondary", "both"]).optional(),
           category: z.string().optional(),
           skipExternalFetch: z.boolean().optional(),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_FEED_PAGE_SIZE)
+            .default(DEFAULT_FEED_PAGE_SIZE),
         }),
       )
       .query(async ({ ctx, input }) => {
@@ -2022,7 +2109,12 @@ export const elakaRouter = router({
             ? await reverseGeocodeAreaLabel(originLat, originLng)
             : null;
 
-        const dbRows = await db.select().from(localPlaces);
+        const dbRows = await db
+          .select()
+          .from(localPlaces)
+          .where(inArray(localPlaces.neighborhoodId, targetIds))
+          .orderBy(localPlaces.createdAt, localPlaces.id)
+          .limit(MAX_FEED_PAGE_SIZE);
         const elakaSpots = dbRows
           .map((p) => {
             const nb = nbMap.get(p.neighborhoodId);
@@ -2085,43 +2177,19 @@ export const elakaRouter = router({
               }))
             : [];
 
-        // If live mode has neither local OSM results nor close Elaka spots, include all Elaka spots clearly sorted by distance
         let combined = [...elakaSpots, ...liveSpots];
-        if (combined.length === 0) {
-          combined = dbRows.map((p) => {
-            const nb = nbMap.get(p.neighborhoodId);
-            return {
-              id: `elaka_${p.id}`,
-              dbId: p.id,
-              name: p.name,
-              category: p.category,
-              address: p.address,
-              openHours: p.openHours,
-              phoneHint: p.phoneHint,
-              description: p.description,
-              lat: p.lat,
-              lng: p.lng,
-              distanceKm: haversineDistanceKm(
-                originLat,
-                originLng,
-                p.lat,
-                p.lng,
-              ),
-              ratingTenths: p.ratingTenths,
-              reviewsCount: p.reviewsCount,
-              neighborhoodId: p.neighborhoodId,
-              neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
-              neighborhoodNameBn: nb?.nameBn ?? "ঢাকা",
-              source: "elaka_spot" as const,
-            };
-          });
-        }
+        // Never broaden a neighborhood discovery query to all-country saved places.
 
         if (input.category && input.category !== "all") {
           combined = combined.filter((p) => p.category === input.category);
         }
 
-        combined.sort((a, b) => a.distanceKm - b.distanceKm);
+        combined.sort(
+          (a, b) =>
+            a.distanceKm - b.distanceKm ||
+            String(a.id).localeCompare(String(b.id)),
+        );
+        combined = combined.slice(0, input.limit);
 
         return {
           mode: hasLive ? ("live" as const) : ("saved" as const),
@@ -2197,83 +2265,125 @@ export const elakaRouter = router({
   }),
 
   chats: router({
-    list: elakaProtectedProcedure.query(async ({ ctx }) => {
-      const db = await requireDb();
-      const uid = ctx.elakaUser.id;
-      const threads = await db
-        .select()
-        .from(chatThreads)
-        .where(or(eq(chatThreads.buyerId, uid), eq(chatThreads.sellerId, uid)))
-        .orderBy(desc(chatThreads.lastMessageAt));
+    list: elakaProtectedProcedure
+      .input(
+        z
+          .object({
+            limit: z
+              .number()
+              .int()
+              .min(1)
+              .max(MAX_CHAT_PAGE_SIZE)
+              .default(DEFAULT_FEED_PAGE_SIZE),
+          })
+          .optional(),
+      )
+      .query(async ({ ctx, input }) => {
+        const db = await requireDb();
+        const uid = ctx.elakaUser.id;
+        const threads = await db
+          .select()
+          .from(chatThreads)
+          .where(
+            or(eq(chatThreads.buyerId, uid), eq(chatThreads.sellerId, uid)),
+          )
+          .orderBy(desc(chatThreads.lastMessageAt), desc(chatThreads.id))
+          .limit(
+            Math.min(
+              input?.limit ?? DEFAULT_FEED_PAGE_SIZE,
+              MAX_CHAT_PAGE_SIZE,
+            ),
+          );
 
-      if (threads.length === 0) return [];
+        if (threads.length === 0) return [];
 
-      const allListings = await db.select().from(listings);
-      const listingMap = new Map(allListings.map((l) => [l.id, l]));
-      const allUsers = await db.select().from(elakaUsers);
-      const userMap = new Map(allUsers.map((u) => [u.id, u]));
-      const allNb = await db.select().from(neighborhoods);
-      const nbMap = new Map(allNb.map((n) => [n.id, n]));
+        const listingIds = threads.flatMap((t) =>
+          t.listingId === null ? [] : [t.listingId],
+        );
+        const allListings = listingIds.length
+          ? await db
+              .select()
+              .from(listings)
+              .where(inArray(listings.id, listingIds))
+          : [];
+        const listingMap = new Map(allListings.map((l) => [l.id, l]));
+        const userIds = [
+          ...new Set(threads.flatMap((t) => [t.buyerId, t.sellerId])),
+        ];
+        const allUsers = userIds.length
+          ? await db
+              .select()
+              .from(elakaUsers)
+              .where(inArray(elakaUsers.id, userIds))
+          : [];
+        const userMap = new Map(allUsers.map((u) => [u.id, u]));
+        const allNb = await db.select().from(neighborhoods);
+        const nbMap = new Map(allNb.map((n) => [n.id, n]));
 
-      const unreadRows = await db
-        .select({
-          threadId: chatMessages.threadId,
-          count: sql<number>`count(*)`,
-        })
-        .from(chatMessages)
-        .where(
-          and(ne(chatMessages.senderId, uid), eq(chatMessages.isRead, false)),
-        )
-        .groupBy(chatMessages.threadId);
-      const unreadMap = new Map(
-        unreadRows.map((r) => [r.threadId, Number(r.count)]),
-      );
+        const unreadRows = await db
+          .select({
+            threadId: chatMessages.threadId,
+            count: sql<number>`count(*)`,
+          })
+          .from(chatMessages)
+          .where(
+            and(ne(chatMessages.senderId, uid), eq(chatMessages.isRead, false)),
+          )
+          .groupBy(chatMessages.threadId);
+        const unreadMap = new Map(
+          unreadRows.map((r) => [r.threadId, Number(r.count)]),
+        );
 
-      const blockedIds = new Set(
-        (
-          await db
-            .select({
-              blockerId: userBlocks.blockerId,
-              blockedId: userBlocks.blockedId,
-            })
-            .from(userBlocks)
-            .where(
-              or(eq(userBlocks.blockerId, uid), eq(userBlocks.blockedId, uid)),
-            )
-        ).flatMap((b) => (b.blockerId === uid ? [b.blockedId] : [b.blockerId])),
-      );
-      return threads
-        .filter(
-          (t) => !blockedIds.has(t.buyerId === uid ? t.sellerId : t.buyerId),
-        )
-        .map((t) => {
-          const listing =
-            t.listingId === null ? undefined : listingMap.get(t.listingId);
-          const peerId = t.buyerId === uid ? t.sellerId : t.buyerId;
-          const peer = userMap.get(peerId);
-          const nb = listing ? nbMap.get(listing.neighborhoodId) : null;
-          return {
-            id: t.id,
-            listingId: t.listingId ?? 0,
-            requestId: t.requestId,
-            listingTitle:
-              listing?.title ??
-              (t.requestId ? "Direct chat" : "Neighborhood Item"),
-            listingPriceBdt: listing?.priceBdt ?? 0,
-            listingIsFree: listing?.isFree ?? false,
-            listingStatus: listing?.status ?? "available",
-            listingImageUrl: listing?.imageUrl ?? null,
-            neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
-            peerName: peer?.displayName ?? "Neighbor",
-            peerAvatarColor: peer?.avatarColor ?? "#2C99D6",
-            peerTrustTenths: peer?.trustScoreTenths ?? 365,
-            lastMessageText:
-              t.lastMessageText || "Tap to start chatting about this item",
-            lastMessageAt: t.lastMessageAt,
-            unreadCount: unreadMap.get(t.id) ?? 0,
-          };
-        });
-    }),
+        const blockedIds = new Set(
+          (
+            await db
+              .select({
+                blockerId: userBlocks.blockerId,
+                blockedId: userBlocks.blockedId,
+              })
+              .from(userBlocks)
+              .where(
+                or(
+                  eq(userBlocks.blockerId, uid),
+                  eq(userBlocks.blockedId, uid),
+                ),
+              )
+          ).flatMap((b) =>
+            b.blockerId === uid ? [b.blockedId] : [b.blockerId],
+          ),
+        );
+        return threads
+          .filter(
+            (t) => !blockedIds.has(t.buyerId === uid ? t.sellerId : t.buyerId),
+          )
+          .map((t) => {
+            const listing =
+              t.listingId === null ? undefined : listingMap.get(t.listingId);
+            const peerId = t.buyerId === uid ? t.sellerId : t.buyerId;
+            const peer = userMap.get(peerId);
+            const nb = listing ? nbMap.get(listing.neighborhoodId) : null;
+            return {
+              id: t.id,
+              listingId: t.listingId ?? 0,
+              requestId: t.requestId,
+              listingTitle:
+                listing?.title ??
+                (t.requestId ? "Direct chat" : "Neighborhood Item"),
+              listingPriceBdt: listing?.priceBdt ?? 0,
+              listingIsFree: listing?.isFree ?? false,
+              listingStatus: listing?.status ?? "available",
+              listingImageUrl: listing?.imageUrl ?? null,
+              neighborhoodNameEn: nb?.nameEn ?? "Dhaka",
+              peerName: peer?.displayName ?? "Neighbor",
+              peerAvatarColor: peer?.avatarColor ?? "#2C99D6",
+              peerTrustTenths: peer?.trustScoreTenths ?? 365,
+              lastMessageText:
+                t.lastMessageText || "Tap to start chatting about this item",
+              lastMessageAt: t.lastMessageAt,
+              unreadCount: unreadMap.get(t.id) ?? 0,
+            };
+          });
+      }),
 
     startOrGet: elakaProtectedProcedure
       .input(z.object({ listingId: z.number().int().positive() }))
@@ -2661,8 +2771,8 @@ export const elakaRouter = router({
           .select()
           .from(chatMessages)
           .where(eq(chatMessages.threadId, thread.id))
-          .orderBy(chatMessages.createdAt)
-          .limit(100);
+          .orderBy(chatMessages.createdAt, chatMessages.id)
+          .limit(MAX_CHAT_PAGE_SIZE);
 
         const listingRows = await db
           .select()

@@ -135,6 +135,37 @@ export const userReports = mysqlTable(
 
 export type UserReport = typeof userReports.$inferSelect;
 
+/** Append-only record of every admin moderation decision. */
+export const moderationAuditLogs = mysqlTable(
+  "moderation_audit_logs",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    /** Deterministic operation key makes retries safe and prevents duplicate decisions. */
+    idempotencyKey: varchar("idempotencyKey", { length: 160 }).notNull().unique(),
+    adminUserId: int("adminUserId").notNull(),
+    reportId: int("reportId").notNull(),
+    targetType: mysqlEnum("targetType", ["user", "listing", "post", "chat"]).notNull(),
+    targetId: int("targetId").notNull(),
+    action: mysqlEnum("action", [
+      "report_status_changed",
+      "report_status_idempotent",
+    ]).notNull(),
+    fromStatus: mysqlEnum("fromStatus", ["open", "reviewing", "resolved", "dismissed"]),
+    toStatus: mysqlEnum("toStatus", ["open", "reviewing", "resolved", "dismissed"]).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_moderation_audit_report_created").on(table.reportId, table.createdAt),
+    index("idx_moderation_audit_target_created").on(
+      table.targetType,
+      table.targetId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export type ModerationAuditLog = typeof moderationAuditLogs.$inferSelect;
+
 /** Private direct-chat requests addressed by stable public user ID. */
 export const chatRequests = mysqlTable(
   "chat_requests",

@@ -1,11 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { elakaUsers, userReports } from "../drizzle/schema";
+import { elakaUsers, moderationAuditLogs, userReports } from "../drizzle/schema";
 import { adminProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 
 const reportStatus = z.enum(["open", "reviewing", "resolved", "dismissed"]);
+export type ReportStatus = z.infer<typeof reportStatus>;
 const publicUserColumns = {
   id: elakaUsers.id,
   publicUserId: elakaUsers.publicUserId,
@@ -43,6 +44,20 @@ async function publicUsersById(
     .from(elakaUsers)
     .where(inArray(elakaUsers.id, ids));
   return new Map(users.map((user) => [user.id, user]));
+}
+
+export function reportStatusTransition(
+  from: ReportStatus,
+  to: ReportStatus,
+): "change" | "idempotent" | "invalid" {
+  if (from === to) return "idempotent";
+  if (from === "open" && (to === "reviewing" || to === "resolved" || to === "dismissed")) return "change";
+  if (from === "reviewing" && (to === "resolved" || to === "dismissed")) return "change";
+  return "invalid";
+}
+
+export function moderationAuditIdempotencyKey(reportId: number, status: ReportStatus): string {
+  return `report:${reportId}:status:${status}`;
 }
 
 function redactReport(
@@ -127,21 +142,63 @@ export const adminRouter = router({
           status: reportStatus,
         }),
       )
-      .mutation(async ({ input }) => {
+      .mutation(async ({ ctx, input }) => {
         const db = await requireDb();
         const existing = await db
-          .select({ id: userReports.id })
+          .select({
+            id: userReports.id,
+            targetType: userReports.targetType,
+            targetId: userReports.targetId,
+            status: userReports.status,
+          })
           .from(userReports)
           .where(eq(userReports.id, input.reportId))
           .limit(1);
-        if (!existing.length) {
+        const report = existing[0];
+        if (!report) {
           throw new TRPCError({ code: "NOT_FOUND", message: "Report not found." });
         }
-        await db
-          .update(userReports)
-          .set({ status: input.status })
-          .where(eq(userReports.id, input.reportId));
-        return { reportId: input.reportId, status: input.status };
+        const transition = reportStatusTransition(report.status, input.status);
+        if (transition === "invalid") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `Cannot change a ${report.status} report to ${input.status}.`,
+          });
+        }
+        const idempotencyKey = moderationAuditIdempotencyKey(input.reportId, input.status);
+        const action = transition === "change"
+          ? "report_status_changed"
+          : "report_status_idempotent";
+
+        // The unique operation key makes retries and double-clicks return the same decision.
+        const auditRows = await db
+          .select({ id: moderationAuditLogs.id })
+          .from(moderationAuditLogs)
+          .where(eq(moderationAuditLogs.idempotencyKey, idempotencyKey))
+          .limit(1);
+        if (auditRows.length) {
+          return { reportId: input.reportId, status: input.status, idempotent: true };
+        }
+
+        await db.transaction(async (tx) => {
+          if (transition === "change") {
+            await tx
+              .update(userReports)
+              .set({ status: input.status })
+              .where(and(eq(userReports.id, input.reportId), eq(userReports.status, report.status)));
+          }
+          await tx.insert(moderationAuditLogs).values({
+            idempotencyKey,
+            adminUserId: ctx.user.id,
+            reportId: input.reportId,
+            targetType: report.targetType,
+            targetId: report.targetId,
+            action,
+            fromStatus: report.status,
+            toStatus: input.status,
+          });
+        });
+        return { reportId: input.reportId, status: input.status, idempotent: transition === "idempotent" };
       }),
   }),
 });
