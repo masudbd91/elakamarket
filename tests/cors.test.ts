@@ -60,6 +60,14 @@ async function testServer(
 }
 
 describe("Mobile API origin and cookie isolation", () => {
+  it("allows the canonical Elaka production web origins", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect([...trustedExpoWebOrigins()].sort()).toEqual([
+      "https://elakamarket.com",
+      "https://www.elakamarket.com",
+    ]);
+  });
+
   it("derives only the paired 8328 preview from the platform 8081 origin", () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv(

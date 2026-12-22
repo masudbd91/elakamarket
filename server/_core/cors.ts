@@ -31,6 +31,10 @@ export function trustedExpoWebOrigins(): Set<string> {
   const origins = new Set<string>();
   const packager = configuredOrigin("EXPO_PACKAGER_PROXY_URL");
   const preview = configuredOrigin("EXPO_WEB_PREVIEW_URL");
+  if (process.env.NODE_ENV === "production") {
+    origins.add("https://www.elakamarket.com");
+    origins.add("https://elakamarket.com");
+  }
   // Loopback origins are request-local below. Never put one in this process-wide set: the
   // same starter can also be reached through a remote API host.
   for (const configured of [packager, preview]) {
