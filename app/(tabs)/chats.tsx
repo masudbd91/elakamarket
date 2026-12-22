@@ -26,6 +26,8 @@ export default function ChatsScreen() {
   const { width } = useWindowDimensions();
   const { id: selectedId } = useLocalSearchParams<{ id?: string }>();
   const isWideWeb = width >= 900;
+  const isSplitWeb = width >= 700;
+  const isTabletSplit = isSplitWeb && !isWideWeb;
 
   const chatsQuery = trpc.elaka.chats.list.useQuery(undefined, {
     enabled: Boolean(user),
@@ -46,11 +48,12 @@ export default function ChatsScreen() {
           <ActivityIndicator size="large" color={ELAKA_COLORS.skyBlue} />
         </View>
       ) : (
-        <View style={isWideWeb ? styles.workspace : styles.mobileList}>
+        <View style={isSplitWeb ? styles.workspace : styles.mobileList}>
           <FlatList
+          style={isSplitWeb ? (isTabletSplit ? styles.tabletListPane : styles.desktopListPane) : undefined}
           data={chatsQuery.data ?? []}
           keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={[styles.listContent, isWideWeb && styles.wideListContent]}
+          contentContainerStyle={[styles.listContent, isSplitWeb && styles.splitListContent]}
           refreshControl={
             <RefreshControl
               refreshing={chatsQuery.isRefetching}
@@ -83,7 +86,7 @@ export default function ChatsScreen() {
             return (
               <Pressable
                 onPress={() => {
-                  if (isWideWeb) {
+                  if (isSplitWeb) {
                     router.setParams({ id: String(item.id) });
                   } else {
                     router.push({ pathname: "/chat/[id]", params: { id: String(item.id) } });
@@ -134,9 +137,10 @@ export default function ChatsScreen() {
             );
           }}
           />
-          {isWideWeb ? (
+          {isSplitWeb ? (
             <DesktopChatPanel
               chat={(chatsQuery.data ?? []).find((item) => String(item.id) === selectedId) ?? null}
+              compact={isTabletSplit}
             />
           ) : null}
         </View>
@@ -168,12 +172,11 @@ const styles = StyleSheet.create({
     gap: 10,
     flexGrow: 1,
   },
-  wideListContent: {
-    maxWidth: 620,
-    alignSelf: "stretch",
-  },
+  splitListContent: { padding: 0, paddingBottom: 14 },
   mobileList: { flex: 1 },
   workspace: { flex: 1, flexDirection: "row", gap: 14, padding: 14 },
+  desktopListPane: { width: 360, flexGrow: 0 },
+  tabletListPane: { width: 285, flexGrow: 0 },
   threadCard: {
     flexDirection: "row",
     alignItems: "center",

@@ -38,7 +38,13 @@ type DesktopChat = {
   peerTrustTenths: number;
 };
 
-export function DesktopChatPanel({ chat }: { chat: DesktopChat | null }) {
+export function DesktopChatPanel({
+  chat,
+  compact = false,
+}: {
+  chat: DesktopChat | null;
+  compact?: boolean;
+}) {
   const router = useRouter();
   const [draft, setDraft] = useState("");
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -96,25 +102,27 @@ export function DesktopChatPanel({ chat }: { chat: DesktopChat | null }) {
 
   return (
     <View style={styles.panel}>
-      <View style={styles.header}>
-        <AvatarCircle name={chat.peerName} color={chat.peerAvatarColor} size={40} />
+      <View style={[styles.header, compact && styles.compactHeader]}>
+        <AvatarCircle name={chat.peerName} color={chat.peerAvatarColor} size={compact ? 34 : 40} />
         <View style={styles.headerCopy}>
           <Text style={styles.peerName}>{chat.peerName}</Text>
-          <Text style={styles.peerTrust}>
+          <Text style={styles.peerTrust} numberOfLines={1}>
             Verified Neighbor · Trust {(chat.peerTrustTenths / 10).toFixed(1)}° · {chat.neighborhoodNameEn}
           </Text>
         </View>
-        <Pressable
-          onPress={() => router.push({ pathname: "/chat/[id]", params: { id: String(chat.id) } })}
-          style={styles.fullChatBtn}
-        >
-          <Text style={styles.fullChatText}>Open full view</Text>
-        </Pressable>
+        {!compact ? (
+          <Pressable
+            onPress={() => router.push({ pathname: "/chat/[id]", params: { id: String(chat.id) } })}
+            style={styles.fullChatBtn}
+          >
+            <Text style={styles.fullChatText}>Open full view</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <Pressable
         onPress={() => router.push({ pathname: "/listing/[id]", params: { id: String(chat.listingId) } })}
-        style={styles.listingCard}
+        style={[styles.listingCard, compact && styles.compactListingCard]}
       >
         {thumb ? (
           <Image source={{ uri: thumb }} style={styles.listingThumb} contentFit="cover" />
@@ -132,7 +140,7 @@ export function DesktopChatPanel({ chat }: { chat: DesktopChat | null }) {
 
       <View style={styles.safetyStrip}>
         <IconSymbol name="shield.fill" size={14} color={ELAKA_COLORS.skyBlueDark} />
-        <Text style={styles.safetyText}>Meet in a public daytime spot. Inspect before paying cash, bKash, or Nagad.</Text>
+        <Text style={styles.safetyText} numberOfLines={compact ? 1 : undefined}>Meet in a public daytime spot. Inspect before paying cash, bKash, or Nagad.</Text>
       </View>
 
       <KeyboardAvoidingView style={styles.threadArea} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -143,13 +151,13 @@ export function DesktopChatPanel({ chat }: { chat: DesktopChat | null }) {
             ref={listRef}
             data={data.messages}
             keyExtractor={(item) => String(item.id)}
-            contentContainerStyle={styles.messages}
+            contentContainerStyle={[styles.messages, compact && styles.compactMessages]}
             ListEmptyComponent={<Text style={styles.emptyMessages}>Start with a quick message below to arrange a local meetup.</Text>}
             renderItem={({ item }) => (
               <View style={[styles.bubbleWrap, item.isMine ? styles.mineWrap : styles.peerWrap]}>
-                <View style={[styles.bubble, item.isMine ? styles.mineBubble : styles.peerBubble]}>
-                  {item.imageUrl ? <Image source={{ uri: resolveAssetUrl(item.imageUrl)! }} style={styles.messageImage} contentFit="cover" /> : null}
-                  {item.body !== "[Image]" ? <Text style={[styles.bubbleText, item.isMine && styles.mineText]}>{item.body}</Text> : null}
+                <View style={[styles.bubble, compact && styles.compactBubble, item.isMine ? styles.mineBubble : styles.peerBubble]}>
+                  {item.imageUrl ? <Image source={{ uri: resolveAssetUrl(item.imageUrl)! }} style={[styles.messageImage, compact && styles.compactMessageImage]} contentFit="cover" /> : null}
+                  {item.body !== "[Image]" ? <Text style={[styles.bubbleText, compact && styles.compactBubbleText, item.isMine && styles.mineText]}>{item.body}</Text> : null}
                 </View>
                 <Text style={styles.messageTime}>{formatRelativeTime(item.createdAt)}</Text>
               </View>
@@ -167,7 +175,7 @@ export function DesktopChatPanel({ chat }: { chat: DesktopChat | null }) {
           </ScrollView>
         </View>
 
-        <View style={styles.composer}>
+        <View style={[styles.composer, compact && styles.compactComposer]}>
           <Pressable onPress={handleSendImage} disabled={uploadingImage || sendMutation.isPending} style={styles.attachBtn}>
             {uploadingImage ? <ActivityIndicator size="small" color={ELAKA_COLORS.skyBlue} /> : <IconSymbol name="photo" size={18} color={ELAKA_COLORS.skyBlue} />}
           </Pressable>
@@ -176,10 +184,10 @@ export function DesktopChatPanel({ chat }: { chat: DesktopChat | null }) {
             onChangeText={setDraft}
             placeholder="Type a message · মেসেজ লিখুন..."
             placeholderTextColor={ELAKA_COLORS.muted}
-            style={styles.input}
+            style={[styles.input, compact && styles.compactInput]}
             onSubmitEditing={() => handleSend()}
           />
-          <Pressable onPress={() => handleSend()} disabled={!draft.trim() || sendMutation.isPending} style={[styles.sendBtn, (!draft.trim() || sendMutation.isPending) && styles.sendDisabled]}>
+          <Pressable onPress={() => handleSend()} disabled={!draft.trim() || sendMutation.isPending} style={[styles.sendBtn, compact && styles.compactSendBtn, (!draft.trim() || sendMutation.isPending) && styles.sendDisabled]}>
             <IconSymbol name="paperplane.fill" size={17} color="#FFFFFF" />
           </Pressable>
         </View>
@@ -195,12 +203,14 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 17, fontWeight: "800", color: ELAKA_COLORS.ink },
   emptySub: { fontSize: 13, color: ELAKA_COLORS.muted },
   header: { flexDirection: "row", alignItems: "center", gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: ELAKA_COLORS.border },
+  compactHeader: { padding: 10, gap: 8 },
   headerCopy: { flex: 1 },
   peerName: { fontSize: 16, fontWeight: "800", color: ELAKA_COLORS.ink },
   peerTrust: { fontSize: 11.5, color: ELAKA_COLORS.skyBlueDark, marginTop: 2 },
   fullChatBtn: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 10, backgroundColor: ELAKA_COLORS.skyBlueSoft },
   fullChatText: { fontSize: 11.5, fontWeight: "800", color: ELAKA_COLORS.skyBlueDark },
   listingCard: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, backgroundColor: ELAKA_COLORS.cloudWhite, borderBottomWidth: 1, borderBottomColor: ELAKA_COLORS.border },
+  compactListingCard: { padding: 8, gap: 8 },
   listingThumb: { width: 42, height: 42, borderRadius: 9 },
   thumbFallback: { alignItems: "center", justifyContent: "center", backgroundColor: ELAKA_COLORS.skyBlueSoft },
   listingCopy: { flex: 1 },
@@ -211,24 +221,31 @@ const styles = StyleSheet.create({
   threadArea: { flex: 1 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
   messages: { padding: 14, gap: 9, flexGrow: 1 },
+  compactMessages: { padding: 10, gap: 7 },
   emptyMessages: { padding: 24, textAlign: "center", color: ELAKA_COLORS.muted, fontSize: 13.5, lineHeight: 20 },
   bubbleWrap: { maxWidth: "80%", gap: 3 },
   mineWrap: { alignSelf: "flex-end", alignItems: "flex-end" },
   peerWrap: { alignSelf: "flex-start", alignItems: "flex-start" },
   bubble: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 15 },
+  compactBubble: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 13 },
   mineBubble: { backgroundColor: ELAKA_COLORS.skyBlue, borderBottomRightRadius: 4 },
   peerBubble: { backgroundColor: ELAKA_COLORS.cloudWhite, borderWidth: 1, borderColor: ELAKA_COLORS.border, borderBottomLeftRadius: 4 },
   bubbleText: { fontSize: 14, lineHeight: 19, color: ELAKA_COLORS.ink },
   mineText: { color: "#FFFFFF" },
   messageImage: { width: 190, height: 140, borderRadius: 10, marginBottom: 3 },
+  compactMessageImage: { width: 150, height: 110 },
   messageTime: { fontSize: 10.5, color: ELAKA_COLORS.muted },
+  compactBubbleText: { fontSize: 13, lineHeight: 17 },
   quickStrip: { borderTopWidth: 1, borderTopColor: ELAKA_COLORS.border, backgroundColor: ELAKA_COLORS.cloudWhite },
   quickScroll: { paddingHorizontal: 10, paddingVertical: 7, gap: 7 },
   quickChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: ELAKA_COLORS.skyBlue, backgroundColor: ELAKA_COLORS.cardWhite },
   quickText: { fontSize: 11.5, fontWeight: "700", color: ELAKA_COLORS.skyBlueDark },
   composer: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, borderTopWidth: 1, borderTopColor: ELAKA_COLORS.border, backgroundColor: ELAKA_COLORS.cardWhite },
+  compactComposer: { gap: 6, padding: 8 },
   attachBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: ELAKA_COLORS.border, backgroundColor: ELAKA_COLORS.cloudWhite },
   input: { flex: 1, height: 42, borderRadius: 21, paddingHorizontal: 15, borderWidth: 1, borderColor: ELAKA_COLORS.border, backgroundColor: ELAKA_COLORS.cloudWhite, color: ELAKA_COLORS.ink, fontSize: 14 },
+  compactInput: { height: 38, borderRadius: 19, paddingHorizontal: 12, fontSize: 13 },
   sendBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: ELAKA_COLORS.scarletRed },
+  compactSendBtn: { width: 38, height: 38, borderRadius: 19 },
   sendDisabled: { opacity: 0.45 },
 });
