@@ -1053,6 +1053,7 @@ export const elakaRouter = router({
           base64Data: z.string().min(20),
           contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
           fileName: z.string().max(120).optional(),
+          maxBytes: z.number().int().min(100_000).max(5 * 1024 * 1024).optional(),
         }),
       )
       .mutation(async ({ ctx, input }) => {
@@ -1068,10 +1069,14 @@ export const elakaRouter = router({
           "",
         );
         const buffer = Buffer.from(cleanBase64, "base64");
-        if (buffer.byteLength > 5 * 1024 * 1024) {
+        const maxBytes = input.maxBytes ?? 5 * 1024 * 1024;
+        if (buffer.byteLength > maxBytes) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "Image must be 5 MB or smaller.",
+            message:
+              maxBytes < 1024 * 1024
+                ? `Compressed image must be ${(maxBytes / 1024).toFixed(0)} KB or smaller.`
+                : "Image must be 5 MB or smaller.",
           });
         }
         const ext =

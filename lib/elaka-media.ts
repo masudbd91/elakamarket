@@ -1,10 +1,11 @@
 import { Platform } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import { trpc } from "@/lib/trpc";
 
 export type UploadedImage = { url: string };
 
-export function useElakaImageUpload() {
+export function useElakaImageUpload(maxBytes = 5 * 1024 * 1024) {
   const uploadMutation = trpc.elaka.media.uploadImage.useMutation();
 
   const pickAndUpload = async (): Promise<UploadedImage | null> => {
@@ -26,24 +27,37 @@ export function useElakaImageUpload() {
 
     if (result.canceled || !result.assets[0]) return null;
     const asset = result.assets[0];
-    if (!asset.base64) throw new Error("Could not read the selected image. Please try again.");
+    // Resize and recompress in the native image pipeline on mobile and the browser
+    // implementation on web. This keeps listing photos near a few hundred KB.
+    const firstPass = await ImageManipulator.manipulateAsync(
+      asset.uri,
+      asset.width > 1280 ? [{ resize: { width: 1280 } }] : [],
+      { compress: maxBytes < 1024 * 1024 ? 0.68 : 0.78, format: ImageManipulator.SaveFormat.JPEG, base64: true },
+    );
+    const firstBase64 = firstPass.base64;
+    if (!firstBase64) throw new Error("Could not compress the selected image. Please try again.");
 
-    const contentType =
-      asset.mimeType === "image/png"
-        ? "image/png"
-        : asset.mimeType === "image/webp"
-          ? "image/webp"
-          : "image/jpeg";
-
-    // Base64 expands data by ~33%; enforce the decoded 5 MB server limit client-side too.
-    if (asset.base64.length * 0.75 > 5 * 1024 * 1024) {
-      throw new Error("Please choose a smaller image (maximum 5 MB).");
+    let compressed = firstPass;
+    if (firstBase64.length * 0.75 > maxBytes) {
+      compressed = await ImageManipulator.manipulateAsync(
+        firstPass.uri,
+        [],
+        { compress: 0.48, format: ImageManipulator.SaveFormat.JPEG, base64: true },
+      );
+    }
+    if (!compressed.base64 || compressed.base64.length * 0.75 > maxBytes) {
+      throw new Error(
+        maxBytes < 1024 * 1024
+          ? "This photo could not be compressed below 750 KB. Please choose a simpler photo."
+          : "Please choose a smaller image (maximum 5 MB).",
+      );
     }
 
     return uploadMutation.mutateAsync({
-      base64Data: `data:${contentType};base64,${asset.base64}`,
-      contentType,
+      base64Data: `data:image/jpeg;base64,${compressed.base64}`,
+      contentType: "image/jpeg",
       fileName: asset.fileName ?? `elaka-${Date.now()}.jpg`,
+      maxBytes,
     });
   };
 

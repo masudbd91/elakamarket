@@ -44,7 +44,7 @@ export default function CreateListingScreen() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const { pickAndUpload } = useElakaImageUpload();
+  const { pickAndUpload } = useElakaImageUpload(750 * 1024);
 
   const utils = trpc.useUtils();
   const uploadMutation = trpc.elaka.media.uploadImage.useMutation();
@@ -63,6 +63,10 @@ export default function CreateListingScreen() {
   ].filter(Boolean);
 
   const handlePickImage = async () => {
+    if (imageUrl) {
+      setErrorMsg("Only one photo is allowed per listing. Remove the current photo before choosing another.");
+      return;
+    }
     setUploading(true);
     setErrorMsg(null);
     try {
@@ -143,6 +147,7 @@ export default function CreateListingScreen() {
           <View style={styles.photoRow}>
             <Pressable
               onPress={handlePickImage}
+              disabled={Boolean(imageUrl) || uploading}
               style={({ pressed }) => [styles.photoPicker, pressed && { opacity: 0.8 }]}
             >
               {uploading ? (
@@ -151,7 +156,7 @@ export default function CreateListingScreen() {
                 <>
                   <IconSymbol name="photo" size={24} color={ELAKA_COLORS.skyBlue} />
                   <Text style={styles.photoPickerText}>
-                    {Platform.OS === "web" ? "Upload Photo" : "Add Photo"}
+                    {imageUrl ? "One Photo Added" : Platform.OS === "web" ? "Upload Photo" : "Add Photo"}
                   </Text>
                 </>
               )}
