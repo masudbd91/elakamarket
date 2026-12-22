@@ -5,6 +5,7 @@ import {
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import { elakaRouter } from "./elaka-router";
+import { adminRouter } from "./admin-router";
 
 export const appRouter = router({
   system: systemRouter,
@@ -22,6 +23,7 @@ export const appRouter = router({
     }),
   }),
   elaka: elakaRouter,
+  admin: adminRouter,
 });
 
 export type AppRouter = typeof appRouter;

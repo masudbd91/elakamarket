@@ -7,8 +7,10 @@ export type RateLimitConfig = {
 };
 
 type Bucket = { count: number; resetAt: number; lastSeenAt: number };
+type RedisCommandResponse = { result?: unknown; error?: string };
 
 const MAX_BUCKETS = 20_000;
+const REDIS_TIMEOUT_MS = 350;
 const buckets = new Map<string, Bucket>();
 
 function requestIp(req: Pick<Request, "headers" | "ip" | "socket">): string {
@@ -28,19 +30,24 @@ function cleanup(now: number): void {
   }
 }
 
-export function enforceRateLimit(
+function dimensionsFor(
   req: Pick<Request, "headers" | "ip" | "socket">,
-  res: Pick<Response, "setHeader">,
-  scope: string,
   identifiers: { userId?: number | string; deviceId?: string },
+  scope: string,
+): string[] {
+  const dimensions = [`ip:${requestIp(req)}`];
+  if (identifiers.userId !== undefined) dimensions.push(`user:${identifiers.userId}`);
+  if (identifiers.deviceId) dimensions.push(`device:${identifiers.deviceId}`);
+  return dimensions.map((dimension) => `elaka:rate:${scope}:${dimension}`);
+}
+
+function fallbackRateLimit(
+  keys: string[],
+  res: Pick<Response, "setHeader">,
   config: RateLimitConfig,
 ): void {
   const now = Date.now();
   cleanup(now);
-  const dimensions = [`ip:${requestIp(req)}`];
-  if (identifiers.userId !== undefined) dimensions.push(`user:${identifiers.userId}`);
-  if (identifiers.deviceId) dimensions.push(`device:${identifiers.deviceId}`);
-  const keys = dimensions.map((dimension) => `${scope}:${dimension}`);
   let retryAfterSeconds = 0;
 
   for (const key of keys) {
@@ -65,4 +72,83 @@ export function enforceRateLimit(
       message: "Too many requests. Please try again later.",
     });
   }
+}
+
+async function redisIncrement(
+  key: string,
+  windowSeconds: number,
+): Promise<{ count: number; resetAfterSeconds: number } | null> {
+  const url = process.env.REDIS_REST_URL?.trim();
+  const token = process.env.REDIS_REST_TOKEN?.trim();
+  if (!url || !token) return null;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REDIS_TIMEOUT_MS);
+  try {
+    // Upstash Redis REST supports EVAL, making INCR and first-write EXPIRE atomic.
+    const script = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]); end; return n";
+    const response = await fetch(url.replace(/\/$/, ""), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["EVAL", script, "1", key, String(windowSeconds)]),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as RedisCommandResponse;
+    const count = Number(payload.result);
+    if (!Number.isSafeInteger(count) || count < 1 || payload.error) return null;
+    return { count, resetAfterSeconds: windowSeconds };
+  } catch {
+    // Redis is an optimization; never make a request fail merely because Redis is down.
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function enforceRateLimit(
+  req: Pick<Request, "headers" | "ip" | "socket">,
+  res: Pick<Response, "setHeader">,
+  scope: string,
+  identifiers: { userId?: number | string; deviceId?: string },
+  config: RateLimitConfig,
+): Promise<void> {
+  const keys = dimensionsFor(req, identifiers, scope);
+  const windowSeconds = Math.max(1, Math.ceil(config.windowMs / 1000));
+  let retryAfterSeconds = 0;
+  let redisAvailable = Boolean(process.env.REDIS_REST_URL?.trim() && process.env.REDIS_REST_TOKEN?.trim());
+
+  if (redisAvailable) {
+    for (const key of keys) {
+      const result = await redisIncrement(key, windowSeconds);
+      if (!result) {
+        redisAvailable = false;
+        break;
+      }
+      if (result.count > config.limit) {
+        retryAfterSeconds = Math.max(retryAfterSeconds, result.resetAfterSeconds);
+      }
+    }
+  }
+
+  if (!redisAvailable) {
+    fallbackRateLimit(keys, res, config);
+    return;
+  }
+
+  if (retryAfterSeconds > 0) {
+    res.setHeader("Retry-After", String(retryAfterSeconds));
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many requests. Please try again later.",
+    });
+  }
+}
+
+/** Test-only state reset; does not affect Redis. */
+export function resetRateLimitState(): void {
+  buckets.clear();
 }

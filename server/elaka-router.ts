@@ -376,7 +376,7 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "safety-report",
@@ -433,7 +433,7 @@ export const elakaRouter = router({
     deviceStatus: publicProcedure
       .input(z.object({ deviceId: z.string().min(8).max(128) }))
       .query(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "auth-device-status",
@@ -487,7 +487,7 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "auth-request-otp",
@@ -619,7 +619,7 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "auth-verify-otp",
@@ -1056,7 +1056,7 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "media-upload",
@@ -1340,7 +1340,7 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "listing-create",
@@ -1687,7 +1687,7 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "community-create",
@@ -2199,7 +2199,7 @@ export const elakaRouter = router({
         }),
       )
       .query(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "chat-user-lookup",
@@ -2235,7 +2235,7 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "chat-request-send",
@@ -2569,7 +2569,7 @@ export const elakaRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
-        enforceRateLimit(
+        await enforceRateLimit(
           ctx.req,
           ctx.res,
           "chat-send",
