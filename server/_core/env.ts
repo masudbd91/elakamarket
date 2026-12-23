@@ -1,10 +1,18 @@
 export const ENV = {
-  appId: process.env.MANUS_PROJECT_ID ?? process.env.VITE_APP_ID ?? "",
-  cookieSecret: process.env.MANUS_JWT_SECRET ?? process.env.JWT_SECRET ?? "",
   databaseUrl: process.env.DATABASE_URL ?? "",
-  oAuthServerUrl: process.env.MANUS_OAUTH_API_URL ?? process.env.OAUTH_SERVER_URL ?? "",
-  ownerOpenId: process.env.OWNER_OPEN_ID ?? "",
+  cookieSecret: process.env.JWT_SECRET ?? "",
   isProduction: process.env.NODE_ENV === "production",
-  forgeApiUrl: process.env.BUILT_IN_FORGE_API_URL ?? "",
-  forgeApiKey: process.env.BUILT_IN_FORGE_API_KEY ?? "",
+  adminElakaUserIds: new Set(
+    (process.env.ADMIN_ELAKA_USER_IDS ?? "")
+      .split(",")
+      .map((value) => Number(value.trim()))
+      .filter((value) => Number.isInteger(value) && value > 0),
+  ),
+  storageBucket: process.env.STORAGE_BUCKET ?? "",
+  storageRegion: process.env.STORAGE_REGION ?? "auto",
+  storageEndpoint: process.env.STORAGE_ENDPOINT ?? "",
+  storagePublicBaseUrl: process.env.STORAGE_PUBLIC_BASE_URL ?? "",
+  storageAccessKeyId: process.env.STORAGE_ACCESS_KEY_ID ?? "",
+  storageSecretAccessKey: process.env.STORAGE_SECRET_ACCESS_KEY ?? "",
+  storageForcePathStyle: process.env.STORAGE_FORCE_PATH_STYLE === "true",
 };

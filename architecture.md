@@ -33,7 +33,7 @@
 
 ### Stack
 - **Mobile & Web Client**: Expo SDK 58, Expo Router (file-based navigation), React Native, TypeScript, NativeWind v4, TanStack React Query, tRPC v11 client.
-- **Backend Server**: Express + tRPC v11 (`server/`), Drizzle ORM (`drizzle/schema.ts`), Managed MySQL (`DATABASE_URL`), Manus Storage (`server/storage.ts` -> `/manus-storage/public/...`).
+- **Backend Server**: Express + tRPC v11 (`server/`), Drizzle ORM (`drizzle/schema.ts`), MySQL/TiDB-compatible database (`DATABASE_URL`), S3-compatible object storage (`server/storage.ts` -> `/media/...`).
 - **Ports**: Fixed Expo Metro/Web on `8081` and API server on `3000`.
 
 ### Responsive Web Shell

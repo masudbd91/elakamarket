@@ -7,9 +7,9 @@ This guide describes the release configuration currently resolved by `app.config
 | Item | Release value / behavior |
 | --- | --- |
 | App name / slug | `Elaka` / `elaka` |
-| Android package | `space.manus.elaka.t115047349680368` |
-| iOS bundle identifier | `space.manus.elaka.t115047349680368` |
-| URL scheme | `manus115047349680368` |
+| Android package | `com.elakamarket.elaka` |
+| iOS bundle identifier | `com.elakamarket.elaka` |
+| URL scheme | `elaka` |
 | App version | `1.0.0` |
 | Android `versionCode` | `2` (increment for every subsequent Play upload) |
 | Minimum Android SDK | 24 |
@@ -17,7 +17,7 @@ This guide describes the release configuration currently resolved by `app.config
 | Production API | `https://www.elakamarket.com` when no override is supplied; this is the canonical same-origin API documented in `architecture.md` |
 | Release-only required variables | `EXPO_PUBLIC_API_BASE_URL` must be stable/non-ephemeral if supplied, and `EXPO_PUBLIC_GOOGLE_MAPS_API_KEY` must be non-empty |
 
-The release validator runs when `EAS_BUILD_PROFILE=production`, `NODE_ENV=production`, `APP_ENV=production`, or `EXPO_PUBLIC_ENV=production`. It rejects localhost, loopback, sandbox/Manus computer, ngrok, and development-port API URLs. Local development is preserved: an unset API URL remains empty so web development can derive the local API hostname, and an unset Maps key is allowed.
+The release validator runs when `EAS_BUILD_PROFILE=production`, `NODE_ENV=production`, `APP_ENV=production`, or `EXPO_PUBLIC_ENV=production`. It rejects localhost, loopback, ephemeral preview, ngrok, and development-port API URLs. Local development is preserved: an unset API URL remains empty so web development can derive the local API hostname, and an unset Maps key is allowed.
 
 Run the lightweight checks before a build:
 
@@ -87,7 +87,7 @@ aapt dump badging path/to/app-release.apk | grep package
 ## Google Play Console submission
 
 1. Create the app in [Google Play Console](https://play.google.com/console) as a free app named `Elaka — Local Buy, Sell & Community` (or the approved Bengali/English store name).
-2. Upload the signed `.aab` to Internal testing first. Confirm the package name and version code shown by Play Console match `space.manus.elaka.t115047349680368` and `2`.
+2. Upload the signed `.aab` to Internal testing first. Confirm the package name and version code shown by Play Console match `com.elakamarket.elaka` and `2`.
 3. Complete the store listing, app access instructions, content rating, target audience, privacy policy URL, account-deletion URL, and Data Safety form. The app uses phone identity, approximate/precise foreground location as requested by the platform permission, user-generated images/posts/messages, and encrypted network transport; review these declarations against the final product and privacy policy before submission.
 4. Complete the required closed test if the developer account is subject to Google's testing requirement, then apply for production access and promote the tested artifact. Start with Bangladesh availability unless additional countries are intentionally selected.
 

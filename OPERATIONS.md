@@ -41,7 +41,7 @@ A liveness success with readiness failure means the process is alive but should 
 - Use the managed MySQL provider's automated backups and point-in-time recovery where available. Verify retention, encryption, access controls, and the recovery point objective/ recovery time objective with the platform owner.
 - Back up before destructive schema/data work and retain an immutable copy according to the service's policy. Test restores on a separate database on a schedule; a backup that has never been restored is not a verified backup.
 - Restore to an isolated database first, validate row counts, constraints, application migrations, and representative marketplace/community/chat flows, then use the provider-approved cutover procedure. Do not restore production over the live database without an explicit change window and approval.
-- Database backups do not automatically cover files stored through Manus Storage (`/manus-storage/public/...`). Confirm the storage provider's retention/versioning/export capability and include media recovery in the disaster-recovery plan.
+- Database backups do not automatically cover files stored through S3-compatible object storage (`/media/public/...`). Confirm bucket retention/versioning/export capability and include media recovery in the disaster-recovery plan.
 
 ## Current limitations and fallback behavior
 

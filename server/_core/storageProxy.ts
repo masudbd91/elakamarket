@@ -1,48 +1,21 @@
 import type { Express } from "express";
-import { ENV } from "./env";
+import { storageGetSignedUrl } from "../storage";
 
-export function registerStorageProxy(app: Express) {
-  app.get("/manus-storage/*", async (req, res) => {
+export function registerMediaRoutes(app: Express) {
+  app.get("/media/*", async (req, res) => {
     const key = (req.params as Record<string, string>)[0];
-    if (!key) {
-      res.status(400).send("Missing storage key");
-      return;
-    }
-
-    if (!ENV.forgeApiUrl || !ENV.forgeApiKey) {
-      res.status(500).send("Storage proxy not configured");
+    if (!key || key.includes("..")) {
+      res.status(400).send("Invalid media key");
       return;
     }
 
     try {
-      const forgeUrl = new URL(
-        "v1/storage/presign/get",
-        ENV.forgeApiUrl.replace(/\/+$/, "") + "/",
-      );
-      forgeUrl.searchParams.set("path", key);
-
-      const forgeResp = await fetch(forgeUrl, {
-        headers: { Authorization: `Bearer ${ENV.forgeApiKey}` },
-      });
-
-      if (!forgeResp.ok) {
-        await forgeResp.body?.cancel().catch(() => undefined);
-        console.error("[StorageProxy] forge request failed");
-        res.status(502).send("Storage backend error");
-        return;
-      }
-
-      const { url } = (await forgeResp.json()) as { url: string };
-      if (!url) {
-        res.status(502).send("Empty signed URL from backend");
-        return;
-      }
-
-      res.set("Cache-Control", "no-store");
-      res.redirect(307, url);
-    } catch {
-      console.error("[StorageProxy] failed");
-      res.status(502).send("Storage proxy error");
+      const signedUrl = await storageGetSignedUrl(key);
+      res.set("Cache-Control", "private, max-age=300");
+      res.redirect(307, signedUrl);
+    } catch (error) {
+      console.error("[Media] signed URL failed", error instanceof Error ? error.message : "unknown error");
+      res.status(502).send("Media storage unavailable");
     }
   });
 }

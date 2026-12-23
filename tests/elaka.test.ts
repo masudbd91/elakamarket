@@ -73,13 +73,13 @@ describe("Elaka Bangladesh domain rules", () => {
   it("accepts only Elaka-issued media keys owned by the current user", () => {
     expect(
       getOwnedElakaMediaKey(
-        "/manus-storage/public/elaka/user_42_1712345678_a1b2c3.jpg",
+        "/media/public/elaka/user_42_1712345678_a1b2c3.jpg",
         42,
       ),
     ).toBe("public/elaka/user_42_1712345678_a1b2c3.jpg");
     expect(
       getOwnedElakaMediaKey(
-        "/manus-storage/public/elaka/user_43_1712345678_a1b2c3.jpg",
+        "/media/public/elaka/user_43_1712345678_a1b2c3.jpg",
         42,
       ),
     ).toBeNull();
@@ -88,7 +88,7 @@ describe("Elaka Bangladesh domain rules", () => {
     ).toBeNull();
     expect(
       getOwnedElakaMediaKey(
-        "/manus-storage/public/async-images/seed.webp",
+        "/media/public/async-images/seed.webp",
         42,
       ),
     ).toBeNull();
@@ -311,7 +311,7 @@ describe.skipIf(!process.env.ELAKA_RUN_DB_TESTS)(
       });
       await authedCaller.elaka.chats.send({
         threadId: thread.threadId,
-        imageUrl: "/manus-storage/public/elaka/test-chat-photo.jpg",
+        imageUrl: "/media/public/elaka/test-chat-photo.jpg",
       });
       const threadDetail = await authedCaller.elaka.chats.messages({
         threadId: thread.threadId,

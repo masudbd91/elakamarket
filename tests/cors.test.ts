@@ -15,7 +15,6 @@ import {
 } from "../server/_core/cookies";
 import {
   LEGACY_COOKIE_NAME,
-  SESSION_COOKIE_SUFFIX,
 } from "../shared/const";
 
 let server: Server | null = null;
@@ -216,11 +215,11 @@ describe("Mobile API origin and cookie isolation", () => {
       hostname: "3000-sandbox.preview.example.test",
     } as Request;
     const currentName = getSessionCookieName(request);
-    const tossableParentName = `manus_session_${SESSION_COOKIE_SUFFIX}`;
+    const tossableParentName = "parent_session";
     expect(currentName.startsWith("__Host-")).toBe(true);
     expect(
       getSessionCookieName({ ...request, protocol: "http" } as Request),
-    ).toBe(`manus_local_session_${SESSION_COOKIE_SUFFIX}`);
+    ).toBe("elaka_local_session");
     for (const cookie of [
       `${LEGACY_COOKIE_NAME}=legacy-token; ${currentName}=current-project-token`,
       `${tossableParentName}=attacker-token; ${currentName}=current-project-token`,
@@ -263,7 +262,6 @@ describe("Mobile API origin and cookie isolation", () => {
       {
         name: LEGACY_COOKIE_NAME,
         options: expect.objectContaining({
-          domain: ".example.test",
           path: "/",
           secure: true,
         }),

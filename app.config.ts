@@ -2,8 +2,8 @@
 import "./scripts/load-env.js";
 import type { ExpoConfig } from "expo/config";
 
-// Bundle ID format: space.manus.<project_name_dots>.<timestamp>
-const rawBundleId = "space.manus.elaka.t115047349680368";
+// Provider-neutral identifiers. Override these for an existing store identity.
+const rawBundleId = process.env.ELAKA_ANDROID_PACKAGE || "com.elakamarket.elaka";
 const bundleId =
   rawBundleId
     .replace(/[-_]/g, ".")
@@ -13,10 +13,9 @@ const bundleId =
     .toLowerCase()
     .split(".")
     .map((segment) => (/^[a-zA-Z]/.test(segment) ? segment : "x" + segment))
-    .join(".") || "space.manus.app";
+    .join(".") || "com.elakamarket.app";
 
-const timestamp = bundleId.split(".").pop()?.replace(/^t/, "") ?? "";
-const schemeFromBundleId = `manus${timestamp}`;
+const schemeFromBundleId = process.env.ELAKA_URL_SCHEME || "elaka";
 
 const env = {
   appName: "Elaka",
@@ -27,7 +26,7 @@ const env = {
   androidPackage: bundleId,
 };
 
-const productionApiBaseUrl = "https://www.elakamarket.com";
+const productionApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || "";
 const isReleaseBuild =
   process.env.EAS_BUILD_PROFILE === "production" ||
   process.env.NODE_ENV === "production" ||
@@ -40,8 +39,7 @@ const isEphemeralApiBaseUrl = (value: string) =>
   /:\d{2,5}(\/|$)/.test(value);
 
 const apiBaseUrl =
-  process.env.EXPO_PUBLIC_API_BASE_URL?.trim() ||
-  (isReleaseBuild ? productionApiBaseUrl : "");
+  process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || productionApiBaseUrl;
 const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ?? "";
 
 if (isReleaseBuild) {
@@ -64,21 +62,6 @@ if (isReleaseBuild) {
 }
 
 const publicRuntime = {
-  oauthPortalUrl:
-    process.env.MANUS_OAUTH_PORTAL_URL ??
-    process.env.VITE_OAUTH_PORTAL_URL ??
-    process.env.EXPO_PUBLIC_OAUTH_PORTAL_URL ??
-    "",
-  oauthServerUrl:
-    process.env.MANUS_OAUTH_API_URL ??
-    process.env.OAUTH_SERVER_URL ??
-    process.env.EXPO_PUBLIC_OAUTH_SERVER_URL ??
-    "",
-  appId:
-    process.env.MANUS_PROJECT_ID ??
-    process.env.VITE_APP_ID ??
-    process.env.EXPO_PUBLIC_APP_ID ??
-    "",
   apiBaseUrl,
   googleMapsApiKey,
 };
@@ -89,9 +72,7 @@ const config: ExpoConfig = {
   version: "1.0.0",
   extra: {
     ...publicRuntime,
-    eas: {
-      projectId: "69ec7e2b-b887-4833-a00e-2e985628c519",
-    },
+    ...(process.env.EAS_PROJECT_ID ? { eas: { projectId: process.env.EAS_PROJECT_ID } } : {}),
   },
   orientation: "portrait",
   icon: "./assets/images/icon.png",

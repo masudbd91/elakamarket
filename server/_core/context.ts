@@ -3,8 +3,8 @@ import type { CreateExpressContextOptions } from "@trpc/server/adapters/express"
 import { and, eq, gt } from "drizzle-orm";
 import { elakaSessions, elakaUsers, type ElakaUser, type User } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { sdk } from "./sdk";
 import { currentElakaSessionCookie } from "./cookies";
+import { ENV } from "./env";
 
 export function hashElakaSessionToken(token: string): string {
   return crypto.createHash("sha256").update(token, "utf8").digest("hex");
@@ -75,15 +75,20 @@ async function resolveElakaSession(
 }
 
 export async function createContext(opts: CreateExpressContextOptions): Promise<TrpcContext> {
-  let user: User | null = null;
-
-  try {
-    user = await sdk.authenticateRequest(opts.req);
-  } catch {
-    user = null;
-  }
-
   const elaka = await resolveElakaSession(opts.req);
+  const user: User | null = elaka.user
+    ? ({
+        id: elaka.user.id,
+        openId: `elaka:${elaka.user.publicUserId}`,
+        name: elaka.user.displayName,
+        email: null,
+        loginMethod: "phone",
+        role: ENV.adminElakaUserIds.has(elaka.user.id) ? "admin" : "user",
+        createdAt: elaka.user.createdAt,
+        updatedAt: elaka.user.updatedAt,
+        lastSignedIn: elaka.user.verifiedAt,
+      } as User)
+    : null;
 
   return {
     req: opts.req,

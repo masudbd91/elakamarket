@@ -1,36 +1,45 @@
-// Preconfigured storage helpers for Manus WebDev templates
-// Uploads via Forge Server presigned URL to S3 (PUT direct).
-// Downloads return /manus-storage/{key} paths served via 307 redirect.
-
+import crypto from "node:crypto";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ENV } from "./_core/env";
 
-function getForgeConfig() {
-  const forgeUrl = ENV.forgeApiUrl;
-  const forgeKey = ENV.forgeApiKey;
-
-  if (!forgeUrl || !forgeKey) {
+function getStorageConfig() {
+  if (!ENV.storageBucket || !ENV.storageAccessKeyId || !ENV.storageSecretAccessKey) {
     throw new Error(
-      "Storage config missing: set BUILT_IN_FORGE_API_URL and BUILT_IN_FORGE_API_KEY",
+      "Object storage is not configured. Set STORAGE_BUCKET, STORAGE_ACCESS_KEY_ID, and STORAGE_SECRET_ACCESS_KEY.",
     );
   }
+  return {
+    bucket: ENV.storageBucket,
+    region: ENV.storageRegion,
+    endpoint: ENV.storageEndpoint || undefined,
+    publicBaseUrl: ENV.storagePublicBaseUrl.replace(/\/+$/, ""),
+  };
+}
 
-  return { forgeUrl: forgeUrl.replace(/\/+$/, ""), forgeKey };
+function getClient() {
+  const config = getStorageConfig();
+  return {
+    config,
+    client: new S3Client({
+      region: config.region,
+      endpoint: config.endpoint,
+      forcePathStyle: ENV.storageForcePathStyle,
+      credentials: {
+        accessKeyId: ENV.storageAccessKeyId,
+        secretAccessKey: ENV.storageSecretAccessKey,
+      },
+    }),
+  };
 }
 
 function normalizeKey(relKey: string): string {
   return relKey.replace(/^\/+/, "");
-}
-
-/** Only local proxy paths issued by uploadImage for this Elaka user are owned media. */
-export function getOwnedElakaMediaKey(
-  value: string | null | undefined,
-  userId: number,
-): string | null {
-  if (!value || !Number.isInteger(userId) || userId <= 0) return null;
-  const match = value.match(
-    new RegExp(`^/manus-storage/(public/elaka/user_${userId}_[A-Za-z0-9._-]+)$`),
-  );
-  return match?.[1] ?? null;
 }
 
 function appendHashSuffix(relKey: string): string {
@@ -40,89 +49,69 @@ function appendHashSuffix(relKey: string): string {
   return `${relKey.slice(0, lastDot)}_${hash}${relKey.slice(lastDot)}`;
 }
 
+function pathForKey(key: string): string {
+  const config = getStorageConfig();
+  return config.publicBaseUrl ? `${config.publicBaseUrl}/${key}` : `/media/${key}`;
+}
+
+/** Accept only media paths belonging to this Elaka user. */
+export function getOwnedElakaMediaKey(
+  value: string | null | undefined,
+  userId: number,
+): string | null {
+  if (!value || !Number.isInteger(userId) || userId <= 0) return null;
+  let pathname = value;
+  try {
+    pathname = new URL(value, "http://localhost").pathname;
+  } catch {
+    // Keep relative paths as-is.
+  }
+  const match = pathname.match(
+    new RegExp(`^/media/(public/elaka/user_${userId}_[A-Za-z0-9._-]+)$`),
+  );
+  return match?.[1] ?? null;
+}
+
 export async function storagePut(
   relKey: string,
   data: Buffer | Uint8Array | string,
   contentType = "application/octet-stream",
 ): Promise<{ key: string; url: string }> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
+  const { config, client } = getClient();
   const key = appendHashSuffix(normalizeKey(relKey));
+  const body = typeof data === "string" ? Buffer.from(data) : Buffer.from(data);
 
-  // 1. Get presigned PUT URL from Forge
-  const presignUrl = new URL("v1/storage/presign/put", forgeUrl + "/");
-  presignUrl.searchParams.set("path", key);
+  await client.send(
+    new PutObjectCommand({
+      Bucket: config.bucket,
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      CacheControl: "public, max-age=31536000, immutable",
+    }),
+  );
 
-  const presignResp = await fetch(presignUrl, {
-    headers: { Authorization: `Bearer ${forgeKey}` },
-  });
-
-  if (!presignResp.ok) {
-    const msg = await presignResp.text().catch(() => presignResp.statusText);
-    throw new Error(`Storage presign failed (${presignResp.status}): ${msg}`);
-  }
-
-  const { url: s3Url } = (await presignResp.json()) as { url: string };
-  if (!s3Url) throw new Error("Forge returned empty presign URL");
-
-  // 2. PUT file directly to S3
-  const blob =
-    typeof data === "string"
-      ? new Blob([data], { type: contentType })
-      : new Blob([data as any], { type: contentType });
-
-  const uploadResp = await fetch(s3Url, {
-    method: "PUT",
-    headers: { "Content-Type": contentType },
-    body: blob,
-  });
-
-  if (!uploadResp.ok) {
-    throw new Error(`Storage upload to S3 failed (${uploadResp.status})`);
-  }
-
-  return { key, url: `/manus-storage/${key}` };
+  return { key, url: pathForKey(key) };
 }
 
 export async function storageGet(relKey: string): Promise<{ key: string; url: string }> {
   const key = normalizeKey(relKey);
-  return { key, url: `/manus-storage/${key}` };
+  return { key, url: pathForKey(key) };
 }
 
 export async function storageGetSignedUrl(relKey: string): Promise<string> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
-  const key = normalizeKey(relKey);
-
-  const getUrl = new URL("v1/storage/presign/get", forgeUrl + "/");
-  getUrl.searchParams.set("path", key);
-
-  const resp = await fetch(getUrl, {
-    headers: { Authorization: `Bearer ${forgeKey}` },
-  });
-
-  if (!resp.ok) {
-    const msg = await resp.text().catch(() => resp.statusText);
-    throw new Error(`Storage signed URL failed (${resp.status}): ${msg}`);
-  }
-
-  const { url } = (await resp.json()) as { url: string };
-  return url;
+  const { config, client } = getClient();
+  return getSignedUrl(
+    client,
+    new GetObjectCommand({ Bucket: config.bucket, Key: normalizeKey(relKey) }),
+    { expiresIn: 900 },
+  );
 }
 
-/** Delete one object when the configured Forge deployment exposes the delete API. */
 export async function storageDelete(relKey: string): Promise<boolean> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
-  const key = normalizeKey(relKey);
-  const deleteUrl = new URL("v1/storage/delete", forgeUrl + "/");
-  deleteUrl.searchParams.set("path", key);
-
-  const resp = await fetch(deleteUrl, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${forgeKey}` },
-  });
-  if (resp.ok) return true;
-  if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
-    return false;
-  }
-  const msg = await resp.text().catch(() => resp.statusText);
-  throw new Error(`Storage delete failed (${resp.status}): ${msg}`);
+  const { config, client } = getClient();
+  await client.send(
+    new DeleteObjectCommand({ Bucket: config.bucket, Key: normalizeKey(relKey) }),
+  );
+  return true;
 }

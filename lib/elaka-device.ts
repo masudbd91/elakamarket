@@ -86,8 +86,7 @@ export async function clearElakaSessionToken(): Promise<void> {
 }
 
 /**
- * Resolves managed `/manus-storage/...` paths across Web Preview (relative edge path)
- * and native Expo Go / Android builds (prefixed with current API origin).
+ * Resolves relative `/media/...` paths on web and native builds (prefixed with the API origin).
  */
 export function resolveAssetUrl(url: string | null | undefined): string | null {
   if (!url) return null;

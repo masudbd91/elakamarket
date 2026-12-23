@@ -19,6 +19,23 @@ function configuredOrigin(name: "EXPO_PACKAGER_PROXY_URL" | "EXPO_WEB_PREVIEW_UR
   }
 }
 
+function configuredCorsOrigins(): Set<string> {
+  const origins = new Set<string>();
+  for (const raw of (process.env.CORS_ORIGINS ?? "").split(",")) {
+    const value = raw.trim();
+    if (!value) continue;
+    try {
+      const url = new URL(value);
+      if ((url.protocol === "https:" || url.protocol === "http:") && url.origin === value) {
+        origins.add(value);
+      }
+    } catch {
+      // Ignore malformed entries rather than widening access.
+    }
+  }
+  return origins;
+}
+
 function pairedPreviewOrigin(packagerOrigin: string): string | null {
   const url = new URL(packagerOrigin);
   const previewHostname = url.hostname.replace(/^8081-/, "8328-");
@@ -28,7 +45,7 @@ function pairedPreviewOrigin(packagerOrigin: string): string | null {
 }
 
 export function trustedExpoWebOrigins(): Set<string> {
-  const origins = new Set<string>();
+  const origins = configuredCorsOrigins();
   const packager = configuredOrigin("EXPO_PACKAGER_PROXY_URL");
   const preview = configuredOrigin("EXPO_WEB_PREVIEW_URL");
   if (process.env.NODE_ENV === "production") {

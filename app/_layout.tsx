@@ -2,7 +2,7 @@ import "@/global.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
@@ -14,11 +14,10 @@ import {
   SafeAreaProvider,
   initialWindowMetrics,
 } from "react-native-safe-area-context";
-import type { EdgeInsets, Metrics, Rect } from "react-native-safe-area-context";
+import type { EdgeInsets, Rect } from "react-native-safe-area-context";
 
 import { ElakaProvider, useElaka } from "@/lib/elaka-context";
 import { trpc, createTRPCClient } from "@/lib/trpc";
-import { initManusRuntime, subscribeSafeAreaInsets } from "@/lib/_core/manus-runtime";
 import { ELAKA_COLORS } from "@/shared/elaka";
 
 const DEFAULT_WEB_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -38,9 +37,8 @@ function ElakaNavigationGate() {
     const rootSegment = segments[0];
     const inOnboarding = rootSegment === "onboarding";
     const inLegal = rootSegment === "legal";
-    const inOauth = rootSegment === "oauth";
 
-    if (!user && !inOnboarding && !inLegal && !inOauth) {
+    if (!user && !inOnboarding && !inLegal) {
       router.replace("/onboarding");
     } else if (user && inOnboarding) {
       router.replace("/(tabs)");
@@ -77,7 +75,6 @@ function ElakaNavigationGate() {
       <Stack.Screen name="chat/[id]" />
       <Stack.Screen name="neighborhoods" />
       <Stack.Screen name="legal" />
-      <Stack.Screen name="oauth/callback" />
     </Stack>
   );
 }
@@ -90,19 +87,10 @@ export default function RootLayout() {
   const [frame, setFrame] = useState<Rect>(initialFrame);
 
   useEffect(() => {
-    initManusRuntime();
-  }, []);
-
-  const handleSafeAreaUpdate = useCallback((metrics: Metrics) => {
-    setInsets(metrics.insets);
-    setFrame(metrics.frame);
-  }, []);
-
-  useEffect(() => {
     if (Platform.OS !== "web") return;
-    const unsubscribe = subscribeSafeAreaInsets(handleSafeAreaUpdate);
-    return () => unsubscribe();
-  }, [handleSafeAreaUpdate]);
+    setInsets(initialInsets);
+    setFrame(initialFrame);
+  }, [initialInsets, initialFrame]);
 
   const [queryClient] = useState(
     () =>

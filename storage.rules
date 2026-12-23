@@ -1,0 +1,50 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isImage() {
+      return request.resource != null &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    function underLimit() {
+      return request.resource != null && request.resource.size < 5242880;
+    }
+
+    match /users/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow write: if isOwner(uid) && isImage() && underLimit();
+      allow delete: if isOwner(uid);
+    }
+
+    match /listings/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow write: if isOwner(uid) && isImage() && underLimit();
+      allow delete: if isOwner(uid);
+    }
+
+    match /community/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow write: if isOwner(uid) && isImage() && underLimit();
+      allow delete: if isOwner(uid);
+    }
+
+    match /chat/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow write: if isOwner(uid) && isImage() && underLimit();
+      allow delete: if isOwner(uid);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

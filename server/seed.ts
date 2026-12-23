@@ -13,14 +13,14 @@ import { getDb } from "./db";
 const SEED_VERSION_KEY = "elaka_bd_seed_v1";
 
 const SEED_IMAGES = {
-  bicycle: "/manus-storage/public/async-images/XUhIlHhw9J3QhKmqCZNGjS/image-1.webp",
-  desk: "/manus-storage/public/async-images/XUhIlHhw9J3QhKmqCZNGjS/image-2.webp",
-  phone: "/manus-storage/public/async-images/XUhIlHhw9J3QhKmqCZNGjS/image-3.webp",
-  saree: "/manus-storage/public/async-images/XUhIlHhw9J3QhKmqCZNGjS/image-4.webp",
-  fan: "/manus-storage/public/async-images/XUhIlHhw9J3QhKmqCZNGjS/image-5.webp",
-  books: "/manus-storage/public/async-images/5DqXaB6EdMmyzHwqBm77fn/image-1.webp",
-  kettle: "/manus-storage/public/async-images/5DqXaB6EdMmyzHwqBm77fn/image-2.webp",
-  lake: "/manus-storage/public/async-images/5DqXaB6EdMmyzHwqBm77fn/image-3.webp",
+  bicycle: "https://images.unsplash.com/photo-1485965120184-e220f721d03e?w=900",
+  desk: "https://images.unsplash.com/photo-1497366754035-f200968a6e72?w=900",
+  phone: "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=900",
+  saree: "https://images.unsplash.com/photo-1610030469983-98e550d6193c?w=900",
+  fan: "https://images.unsplash.com/photo-1524758631624-e2822e304c36?w=900",
+  books: "https://images.unsplash.com/photo-1495446815901-a7297e633e8d?w=900",
+  kettle: "https://images.unsplash.com/photo-1585515320310-259814833e62?w=900",
+  lake: "https://images.unsplash.com/photo-1500534623283-312aede485b7?w=900",
 } as const;
 
 export const BANGLADESH_NEIGHBORHOODS = [

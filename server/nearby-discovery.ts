@@ -27,27 +27,19 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 const reverseCache = new Map<string, CacheEntry<string | null>>();
 const nearbyCache = new Map<string, CacheEntry<DiscoveredLivePlace[]>>();
 
-function getPlatformMapsProxyBase(): string | null {
-  const raw = (process.env.MANUS_API_URL || process.env.BUILT_IN_FORGE_API_URL || "").trim();
-  if (!raw) return null;
-  return `${raw.replace(/\/$/, "")}/v1/maps/proxy`;
+function getGoogleMapsBase(): string {
+  return "https://maps.googleapis.com";
 }
 
-function getPlatformServerMapsKey(): string | null {
-  const key = (process.env.MANUS_API_KEY || process.env.BUILT_IN_FORGE_API_KEY || "").trim();
+function getGoogleMapsServerKey(): string | null {
+  const key = (process.env.GOOGLE_MAPS_SERVER_API_KEY || "").trim();
   return key || null;
 }
 
 /**
- * Returns the browser-safe Google Maps JavaScript API script URL using MANUS_API_BROWSER_KEY
- * (never exposes server MANUS_API_KEY to clients).
+ * Returns the browser-safe Google Maps JavaScript API script URL using the restricted public key.
  */
 export function getBrowserGoogleMapsJsUrl(): string | null {
-  const base = getPlatformMapsProxyBase();
-  const browserKey = (process.env.MANUS_API_BROWSER_KEY || "").trim();
-  if (base && browserKey) {
-    return `${base}/maps/api/js?key=${encodeURIComponent(browserKey)}&libraries=places`;
-  }
   const explicitPublicKey = (process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || "").trim();
   if (explicitPublicKey) {
     return `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(explicitPublicKey)}&libraries=places`;
@@ -74,7 +66,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
 
 /**
  * Reverse-geocodes live GPS coordinates into a concise neighborhood/street label
- * using Google Geocoding API through the platform Maps proxy (with OSM fallback).
+ * using Google Geocoding API directly (with OSM fallback).
  */
 export async function reverseGeocodeAreaLabel(lat: number, lng: number): Promise<string | null> {
   const key = coordKey(lat, lng, 3);
@@ -83,8 +75,8 @@ export async function reverseGeocodeAreaLabel(lat: number, lng: number): Promise
     return hit.value;
   }
 
-  const proxyBase = getPlatformMapsProxyBase();
-  const serverKey = getPlatformServerMapsKey();
+  const proxyBase = getGoogleMapsBase();
+  const serverKey = getGoogleMapsServerKey();
 
   if (proxyBase && serverKey) {
     try {
@@ -238,7 +230,7 @@ function isGenericPoliticalArea(types: string[]): boolean {
 
 /**
  * Fetches real nearby places around the user's live GPS coordinates via Google Places Nearby Search
- * (through the platform Google Maps proxy), returning real ratings, addresses, open status, and distances.
+ * directly from Google Places, returning real ratings, addresses, open status, and distances.
  */
 export async function fetchLiveNearbyPlaces(
   lat: number,
@@ -253,8 +245,8 @@ export async function fetchLiveNearbyPlaces(
   }
 
   const clampedRadius = Math.max(500, Math.min(4500, Math.round(radiusMeters)));
-  const proxyBase = getPlatformMapsProxyBase();
-  const serverKey = getPlatformServerMapsKey();
+  const proxyBase = getGoogleMapsBase();
+  const serverKey = getGoogleMapsServerKey();
 
   if (proxyBase && serverKey) {
     try {

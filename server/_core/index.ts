@@ -4,8 +4,7 @@ import fs from "fs";
 import { createServer } from "http";
 import path from "path";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
-import { registerOAuthRoutes } from "./oauth";
-import { registerStorageProxy } from "./storageProxy";
+import { registerMediaRoutes } from "./storageProxy";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { createCorsMiddleware } from "./cors";
@@ -62,8 +61,7 @@ a{color:#176a9b}small{color:#5d6b7a}.brand{font-size:18px;font-weight:700}
     `));
   });
 
-  registerStorageProxy(app);
-  registerOAuthRoutes(app);
+  registerMediaRoutes(app);
 
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, timestamp: Date.now() });
@@ -86,7 +84,7 @@ a{color:#176a9b}small{color:#5d6b7a}.brand{font-size:18px;font-weight:700}
   const webDist = path.join(process.cwd(), "web-dist");
   app.use(express.static(webDist, { extensions: ["html"], index: "index.html" }));
   app.get("*", (req, res, next) => {
-    if (req.path.startsWith("/api/") || req.path.startsWith("/manus-storage/")) {
+    if (req.path.startsWith("/api/") || req.path.startsWith("/media/")) {
       next();
       return;
     }
