@@ -135,6 +135,20 @@ describe("Mobile API origin and cookie isolation", () => {
     expect(response.headers.get("access-control-allow-origin")).toBe(forwardedOrigin);
   });
 
+  it("uses the trusted forwarded host for App Hosting same-origin requests", async () => {
+    const base = await testServer(false);
+    const publicOrigin = "https://app-hosting.example.test";
+    const response = await fetch(`${base}/read`, {
+      headers: {
+        Origin: publicOrigin,
+        "X-Forwarded-Host": new URL(publicOrigin).host,
+        "X-Forwarded-Proto": "https",
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("access-control-allow-origin")).toBe(publicOrigin);
+  });
+
   it.each([
     "https://8081-sandbox.example.test",
     "https://8328-sandbox.example.test",

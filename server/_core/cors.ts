@@ -88,10 +88,20 @@ function originHasLoopbackHostname(origin: string): boolean {
   }
 }
 
-function isSameOriginRequest(origin: string, protocol: string, host: string | undefined): boolean {
+function isSameOriginRequest(
+  origin: string,
+  protocol: string,
+  host: string | undefined,
+  trustedHostname: string,
+): boolean {
   if (!host) return false;
   try {
-    return new URL(origin).origin === `${protocol}://${host}`.toLowerCase();
+    const originUrl = new URL(origin);
+    const requestUrl = new URL(`${protocol}://${host}`);
+    return (
+      originUrl.origin === requestUrl.origin &&
+      originUrl.hostname.toLowerCase() === trustedHostname.toLowerCase()
+    );
   } catch {
     return false;
   }
@@ -125,7 +135,13 @@ export function createCorsMiddleware(
       return;
     }
     const loopbackOrigin = originHasLoopbackHostname(origin);
-    const sameOrigin = isSameOriginRequest(origin, req.protocol, req.get("host"));
+    const forwardedHost = req.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const sameOrigin = isSameOriginRequest(
+      origin,
+      req.protocol,
+      forwardedHost || req.get("host"),
+      req.hostname,
+    );
     const allowedLocalOrigin =
       localApiRequest(req.hostname) && configuredLocalExpoWebOrigins().has(origin);
     const allowedConfiguredOrigin =
