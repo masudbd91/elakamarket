@@ -9,6 +9,9 @@ import {
   seedMeta,
 } from "../drizzle/schema";
 import { getDb } from "./db";
+import { BANGLADESH_NEIGHBORHOODS } from "./neighborhood-data";
+
+export { BANGLADESH_NEIGHBORHOODS } from "./neighborhood-data";
 
 const SEED_VERSION_KEY = "elaka_bd_seed_v1";
 
@@ -22,34 +25,6 @@ const SEED_IMAGES = {
   kettle: "https://images.unsplash.com/photo-1585515320310-259814833e62?w=900",
   lake: "https://images.unsplash.com/photo-1500534623283-312aede485b7?w=900",
 } as const;
-
-export const BANGLADESH_NEIGHBORHOODS = [
-  { slug: "dhanmondi", nameEn: "Dhanmondi", nameBn: "ধানমন্ডি", city: "Dhaka", zone: "Dhaka South", lat: 23.7465, lng: 90.376, landmark: "Dhanmondi Lake Rabindra Sarobar" },
-  { slug: "kalabagan", nameEn: "Kalabagan", nameBn: "কলাবাগান", city: "Dhaka", zone: "Dhaka South", lat: 23.7486, lng: 90.3822, landmark: "Kalabagan Krira Chakra Field" },
-  { slug: "lalmatia", nameEn: "Lalmatia", nameBn: "লালমাটিয়া", city: "Dhaka", zone: "Dhaka North", lat: 23.7574, lng: 90.3695, landmark: "Lalmatia Block D Park" },
-  { slug: "mohammadpur", nameEn: "Mohammadpur", nameBn: "মোহাম্মদপুর", city: "Dhaka", zone: "Dhaka North", lat: 23.7658, lng: 90.3586, landmark: "Town Hall Market Circle" },
-  { slug: "green-road", nameEn: "Green Road", nameBn: "গ্রিন রোড", city: "Dhaka", zone: "Dhaka South", lat: 23.7512, lng: 90.3868, landmark: "Labaid More" },
-  { slug: "panthapath", nameEn: "Panthapath", nameBn: "পান্থপথ", city: "Dhaka", zone: "Dhaka North", lat: 23.7528, lng: 90.3886, landmark: "Bashundhara City Gate" },
-  { slug: "farmgate", nameEn: "Farmgate", nameBn: "ফার্মগেট", city: "Dhaka", zone: "Dhaka North", lat: 23.7571, lng: 90.3899, landmark: "Ananda Cinema More" },
-  { slug: "mirpur-10", nameEn: "Mirpur 10", nameBn: "মিরপুর ১০", city: "Dhaka", zone: "Dhaka North", lat: 23.8069, lng: 90.3687, landmark: "Mirpur 10 Metro Station" },
-  { slug: "mirpur-12", nameEn: "Mirpur 12", nameBn: "মিরপুর ১২", city: "Dhaka", zone: "Dhaka North", lat: 23.8282, lng: 90.3641, landmark: "Mirpur 12 Bus Stand" },
-  { slug: "pallabi", nameEn: "Pallabi", nameBn: "পল্লবী", city: "Dhaka", zone: "Dhaka North", lat: 23.8225, lng: 90.3654, landmark: "Pallabi Metro Gate" },
-  { slug: "shewrapara", nameEn: "Shewrapara", nameBn: "শেওড়াপাড়া", city: "Dhaka", zone: "Dhaka North", lat: 23.7909, lng: 90.3752, landmark: "Shewrapara Metro Pillar" },
-  { slug: "banani", nameEn: "Banani", nameBn: "বনানী", city: "Dhaka", zone: "Dhaka North", lat: 23.7937, lng: 90.4066, landmark: "Banani Road 11 Bridge" },
-  { slug: "gulshan-1", nameEn: "Gulshan 1", nameBn: "গুলশান ১", city: "Dhaka", zone: "Dhaka North", lat: 23.7808, lng: 90.4169, landmark: "Gulshan 1 DCC Circle" },
-  { slug: "gulshan-2", nameEn: "Gulshan 2", nameBn: "গুলশান ২", city: "Dhaka", zone: "Dhaka North", lat: 23.7949, lng: 90.4143, landmark: "Gulshan 2 Circle" },
-  { slug: "baridhara", nameEn: "Baridhara", nameBn: "বারিধারা", city: "Dhaka", zone: "Dhaka North", lat: 23.8054, lng: 90.4227, landmark: "Baridhara Park Gate" },
-  { slug: "bashundhara-ra", nameEn: "Bashundhara R/A", nameBn: "বসুন্ধরা আবাসিক", city: "Dhaka", zone: "Dhaka North", lat: 23.8191, lng: 90.4526, landmark: "Bashundhara Main Gate" },
-  { slug: "badda", nameEn: "Badda", nameBn: "বাড্ডা", city: "Dhaka", zone: "Dhaka North", lat: 23.7805, lng: 90.4267, landmark: "Badda Link Road" },
-  { slug: "rampura", nameEn: "Rampura", nameBn: "রামপুরা", city: "Dhaka", zone: "Dhaka North", lat: 23.7618, lng: 90.4209, landmark: "Rampura Bridge" },
-  { slug: "khilgaon", nameEn: "Khilgaon", nameBn: "খিলগাঁও", city: "Dhaka", zone: "Dhaka South", lat: 23.7519, lng: 90.4256, landmark: "Khilgaon Taltola City Corp" },
-  { slug: "uttara-7", nameEn: "Uttara Sector 7", nameBn: "উত্তরা সেক্টর ৭", city: "Dhaka", zone: "Dhaka North", lat: 23.8693, lng: 90.4001, landmark: "Sector 7 Lake Park" },
-  { slug: "uttara-11", nameEn: "Uttara Sector 11", nameBn: "উত্তরা সেক্টর ১১", city: "Dhaka", zone: "Dhaka North", lat: 23.8759, lng: 90.3886, landmark: "Zamzam Tower More" },
-  { slug: "wari", nameEn: "Wari", nameBn: "ওয়ারী", city: "Dhaka", zone: "Dhaka South", lat: 23.7175, lng: 90.4184, landmark: "Rankin Street" },
-  { slug: "agrabad", nameEn: "Agrabad", nameBn: "আগ্রাবাদ", city: "Chattogram", zone: "Chattogram City", lat: 22.3239, lng: 91.8123, landmark: "Agrabad Badamtoli Circle" },
-  { slug: "gec-circle", nameEn: "GEC Circle", nameBn: "জিইসি মোড়", city: "Chattogram", zone: "Chattogram City", lat: 22.3591, lng: 91.8215, landmark: "GEC Convention Gate" },
-  { slug: "zindabazar", nameEn: "Zindabazar", nameBn: "জিন্দাবাজার", city: "Sylhet", zone: "Sylhet City", lat: 24.8949, lng: 91.8687, landmark: "Zindabazar Point" },
-] as const;
 
 let seedPromise: Promise<void> | null = null;
 

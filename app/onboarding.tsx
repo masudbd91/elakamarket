@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Image } from "expo-image";
@@ -15,11 +16,18 @@ import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useElaka, type ElakaUserProfile } from "@/lib/elaka-context";
+import {
+  confirmFirebasePhoneCode,
+  resetFirebasePhoneAuth,
+  sendFirebasePhoneCode,
+  signOutFirebaseUser,
+} from "@/lib/firebase-phone-auth";
 import { trpc } from "@/lib/trpc";
 import {
   ELAKA_COLORS,
   formatDistance,
   MAX_SECONDARY_NEIGHBORHOOD_KM,
+  normalizeBangladeshPhone,
 } from "@/shared/elaka";
 
 type Step = "phone" | "otp" | "neighborhoods";
@@ -27,6 +35,8 @@ type AuthMode = "signup" | "login";
 
 export default function OnboardingScreen() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const isDesktopWeb = Platform.OS === "web" && width >= 900;
   const {
     deviceId,
     deviceBound,
@@ -44,7 +54,8 @@ export default function OnboardingScreen() {
   const [phoneInput, setPhoneInput] = useState("");
   const [normalizedPhone, setNormalizedPhone] = useState("");
   const [otpCode, setOtpCode] = useState("");
-  const [previewCode, setPreviewCode] = useState<string | null>(null);
+  const [isPhoneVerified, setIsPhoneVerified] = useState(false);
+  const [isPhoneAuthPending, setIsPhoneAuthPending] = useState(false);
   const [isExistingAccount, setIsExistingAccount] = useState(false);
   const [isDeviceTransfer, setIsDeviceTransfer] = useState(false);
   const [showTransferPrompt, setShowTransferPrompt] = useState(false);
@@ -64,8 +75,10 @@ export default function OnboardingScreen() {
     { enabled: step === "neighborhoods" && Boolean(primaryId) },
   );
 
-  const requestOtpMutation = trpc.elaka.auth.requestOtp.useMutation();
-  const verifyOtpMutation = trpc.elaka.auth.verifyOtpAndBind.useMutation();
+  const checkFirebasePhoneBindingMutation =
+    trpc.elaka.auth.checkFirebasePhoneBinding.useMutation();
+  const completeFirebaseOnboardingMutation =
+    trpc.elaka.auth.completeFirebaseOnboarding.useMutation();
   const utils = trpc.useUtils();
 
   const handleDetectMyLocation = async () => {
@@ -102,75 +115,122 @@ export default function OnboardingScreen() {
   );
 
   const handleRequestOtp = async () => {
-    await requestOtpWithMode(authMode === "login");
-  };
-
-  const requestOtpWithMode = async (allowTransfer: boolean) => {
     if (!deviceId) return;
     setErrorMsg(null);
     setShowTransferPrompt(false);
+    const normalized = normalizeBangladeshPhone(phoneInput);
+    if (!normalized.ok) {
+      setErrorMsg(normalized.error);
+      return;
+    }
+
+    resetFirebasePhoneAuth();
+    setIsPhoneVerified(false);
+    setIsPhoneAuthPending(true);
     try {
-      const res = await requestOtpMutation.mutateAsync({
-        phone: phoneInput.trim(),
-        deviceId,
-        allowDeviceTransfer: allowTransfer,
-      });
-      setNormalizedPhone(res.phone);
-      setIsExistingAccount(Boolean(res.isExistingAccount || res.isReturningSameDevice));
-      setIsDeviceTransfer(Boolean(res.isDeviceTransfer));
-      setPreviewCode(res.previewCode ?? null);
+      await sendFirebasePhoneCode(normalized.e164, "firebase-recaptcha");
+      setNormalizedPhone(normalized.e164);
       setOtpCode("");
       setStep("otp");
     } catch (err: any) {
-      const msg =
-        err?.message || "Could not send verification code. Please check your number.";
-      setErrorMsg(msg);
-      if (!allowTransfer && /already verified on another device/i.test(msg)) {
-        setShowTransferPrompt(true);
-      }
+      setErrorMsg(
+        err?.message ||
+          "Could not start Firebase phone verification. Please check your number and try again.",
+      );
+    } finally {
+      setIsPhoneAuthPending(false);
     }
   };
 
   const handleContinueFromOtp = async () => {
     setErrorMsg(null);
-    if (otpCode.trim().length !== 6) {
+    if (!isPhoneVerified && otpCode.trim().length !== 6) {
       setErrorMsg("Enter the 6-digit verification code.");
       return;
     }
 
-    if (isExistingAccount) {
-      await handleFinishVerification();
-      return;
+    setIsPhoneAuthPending(true);
+    try {
+      if (!isPhoneVerified) {
+        await confirmFirebasePhoneCode(otpCode.trim());
+        setIsPhoneVerified(true);
+      }
+      if (!deviceId) return;
+      const binding = await checkFirebasePhoneBindingMutation.mutateAsync({
+        deviceId,
+      });
+      setIsExistingAccount(binding.isExistingAccount);
+      setIsDeviceTransfer(binding.isDeviceTransfer);
+      if (binding.isDeviceTransfer) {
+        setShowTransferPrompt(true);
+        return;
+      }
+      if (binding.isExistingAccount) {
+        await handleFinishVerification(false, true);
+        return;
+      }
+      if (displayName.trim().length < 2) {
+        setErrorMsg(
+          "Please enter your name so neighbors know who they are chatting with.",
+        );
+        return;
+      }
+      setStep("neighborhoods");
+    } catch (err: any) {
+      const msg =
+        err?.message || "Phone verification failed. Please check the code and try again.";
+      setErrorMsg(msg);
+      if (/already verified on another device/i.test(msg)) {
+        setIsExistingAccount(true);
+        setIsDeviceTransfer(true);
+        setShowTransferPrompt(true);
+      }
+    } finally {
+      setIsPhoneAuthPending(false);
     }
-
-    if (displayName.trim().length < 2) {
-      setErrorMsg("Please enter your name so neighbors know who they are chatting with.");
-      return;
-    }
-    setStep("neighborhoods");
   };
 
-  const handleFinishVerification = async () => {
+  const handleFinishVerification = async (
+    allowDeviceTransfer = false,
+    hasExistingAccount = isExistingAccount,
+  ) => {
     if (!deviceId) return;
     setErrorMsg(null);
-    if (!isExistingAccount && !primaryId) {
+    if (!hasExistingAccount && !primaryId) {
       setErrorMsg("Please select your primary neighborhood first.");
       return;
     }
     try {
-      const res = await verifyOtpMutation.mutateAsync({
-        phone: normalizedPhone || phoneInput.trim(),
+      const res = await completeFirebaseOnboardingMutation.mutateAsync({
         deviceId,
-        code: otpCode.trim(),
-        allowDeviceTransfer: isDeviceTransfer || authMode === "login",
+        allowDeviceTransfer,
         displayName: displayName.trim() || undefined,
         primaryNeighborhoodId: primaryId ?? undefined,
         secondaryNeighborhoodId: secondaryId,
       });
-      await setVerifiedSession(res.token, res.user as ElakaUserProfile);
+      await setVerifiedSession(res.user as ElakaUserProfile);
       router.replace("/(tabs)");
     } catch (err: any) {
       setErrorMsg(err?.message || "Verification failed. Please check your code and try again.");
+      if (/already verified on another device/i.test(err?.message || "")) {
+        setIsExistingAccount(true);
+        setIsDeviceTransfer(true);
+        setShowTransferPrompt(true);
+        setStep("otp");
+      }
+    }
+  };
+
+  const handleChangePhone = async () => {
+    setErrorMsg(null);
+    try {
+      await signOutFirebaseUser();
+      resetFirebasePhoneAuth();
+      setIsPhoneVerified(false);
+      setShowTransferPrompt(false);
+      setStep("phone");
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Could not reset phone verification.");
     }
   };
 
@@ -180,98 +240,107 @@ export default function OnboardingScreen() {
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-        >
-          {/* Brand Header */}
-          <View style={styles.brandHeader}>
-            <Image
-              source={require("@/assets/images/icon.png")}
-              style={styles.logoImg}
-              contentFit="cover"
-            />
-            <View style={{ flex: 1 }}>
-              <View style={styles.brandTitleRow}>
-                <Text style={styles.brandTitle}>Elaka</Text>
-                <Text style={styles.brandBangla}>এলাকা</Text>
-              </View>
-              <Text style={styles.brandTagline}>
-                Bangladesh’s Hyper-Local Marketplace & Neighborhood Square
-              </Text>
-            </View>
-          </View>
-
-          {/* Progress Pills */}
-          <View style={styles.stepRow}>
-            {(["phone", "otp", "neighborhoods"] as Step[]).map((s, idx) => {
-              const active = step === s;
-              const passed =
-                (s === "phone" && step !== "phone") ||
-                (s === "otp" && step === "neighborhoods");
-              return (
-                <View
-                  key={s}
-                  style={[
-                    styles.stepBar,
-                    {
-                      backgroundColor: active
-                        ? ELAKA_COLORS.skyBlue
-                        : passed
-                          ? ELAKA_COLORS.scarletRed
-                          : ELAKA_COLORS.border,
-                    },
-                  ]}
+        <View style={[styles.authLayout, isDesktopWeb && styles.webAuthLayout]}>
+          {isDesktopWeb ? (
+            <View style={styles.webBrandPanel}>
+              <View style={styles.webBrandIdentity}>
+                <Image
+                  source={require("@/assets/images/icon.png")}
+                  style={styles.webLogoImg}
+                  contentFit="cover"
                 />
-              );
-            })}
-          </View>
+                <View>
+                  <View style={styles.brandTitleRow}>
+                    <Text style={styles.webBrandTitle}>Elaka</Text>
+                    <Text style={styles.webBrandBangla}>এলাকা</Text>
+                  </View>
+                  <Text style={styles.webBrandTagline}>Bangladesh’s neighborhood marketplace</Text>
+                </View>
+              </View>
 
-          {/* One-Device Notice */}
-          <View style={styles.trustNotice}>
-            <IconSymbol name="shield.fill" size={18} color={ELAKA_COLORS.skyBlue} />
-            <Text style={styles.trustNoticeText}>
-              {deviceBound && boundMaskedPhone
-                ? `This device is already linked to ${boundMaskedPhone}. Re-verify that number to restore your session.`
-                : "এক ডিভাইস, এক নম্বর — Elaka verifies one Bangladesh mobile number once per device to keep your neighborhood spam-free."}
-            </Text>
-          </View>
-
-          {errorMsg ? (
-            <View style={styles.errorBox}>
-              <IconSymbol name="exclamationmark.triangle.fill" size={18} color={ELAKA_COLORS.scarletRed} />
-              <Text style={styles.errorText}>{errorMsg}</Text>
-            </View>
-          ) : null}
-
-          {showTransferPrompt && step === "phone" ? (
-            <View style={styles.transferPromptBox}>
-              <Text style={styles.transferPromptTitle}>
-                Reinstalled Elaka or switched phones?
-              </Text>
-              <Text style={styles.transferPromptSub}>
-                Verify your OTP to log back into your account on this device. Your previous install will be signed out automatically.
-              </Text>
-              <Pressable
-                onPress={() => {
-                  setAuthMode("login");
-                  requestOtpWithMode(true);
-                }}
-                disabled={requestOtpMutation.isPending}
-                style={({ pressed }) => [
-                  styles.transferPromptBtn,
-                  pressed && { opacity: 0.85 },
-                ]}
-              >
-                <Text style={styles.transferPromptBtnText}>
-                  Log In & Move Account Here · এখানে লগইন করুন
+              <View style={styles.webBrandMessage}>
+                <Text style={styles.webBrandEyebrow}>YOUR NEIGHBORHOOD, CLOSER</Text>
+                <Text style={styles.webBrandHeadline}>Good neighbors make better marketplaces.</Text>
+                <Text style={styles.webBrandCopy}>
+                  Buy, sell and connect with people in the neighborhoods around you.
                 </Text>
-              </Pressable>
+              </View>
+
+              <Text style={styles.webBrandFooter}>পাশের মানুষের সাথে, পাশের এলাকার জন্য।</Text>
             </View>
           ) : null}
 
-          {/* STEP 1: PHONE ENTRY */}
-          {step === "phone" && (
+          <View style={isDesktopWeb ? styles.webFormPane : undefined}>
+            <ScrollView
+              contentContainerStyle={[
+                styles.scrollContent,
+                isDesktopWeb && styles.webScrollContent,
+              ]}
+              keyboardShouldPersistTaps="handled"
+            >
+              {!isDesktopWeb ? (
+                <View style={styles.brandHeader}>
+                  <Image
+                    source={require("@/assets/images/icon.png")}
+                    style={styles.logoImg}
+                    contentFit="cover"
+                  />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.brandTitleRow}>
+                      <Text style={styles.brandTitle}>Elaka</Text>
+                      <Text style={styles.brandBangla}>এলাকা</Text>
+                    </View>
+                    <Text style={styles.brandTagline}>
+                      Bangladesh’s Hyper-Local Marketplace & Neighborhood Square
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Progress Pills */}
+              <View style={styles.stepRow}>
+                {(["phone", "otp", "neighborhoods"] as Step[]).map((s) => {
+                  const active = step === s;
+                  const passed =
+                    (s === "phone" && step !== "phone") ||
+                    (s === "otp" && step === "neighborhoods");
+                  return (
+                    <View
+                      key={s}
+                      style={[
+                        styles.stepBar,
+                        {
+                          backgroundColor: active
+                            ? ELAKA_COLORS.skyBlue
+                            : passed
+                              ? ELAKA_COLORS.scarletRed
+                              : ELAKA_COLORS.border,
+                        },
+                      ]}
+                    />
+                  );
+                })}
+              </View>
+
+              {/* One-Device Notice */}
+              <View style={styles.trustNotice}>
+                <IconSymbol name="shield.fill" size={18} color={ELAKA_COLORS.skyBlue} />
+                <Text style={styles.trustNoticeText}>
+                  {deviceBound && boundMaskedPhone
+                    ? `This device is already linked to ${boundMaskedPhone}. Re-verify that number to restore your session.`
+                    : "এক ডিভাইস, এক নম্বর — Elaka verifies one Bangladesh mobile number once per device to keep your neighborhood spam-free."}
+                </Text>
+              </View>
+
+              {errorMsg ? (
+                <View style={styles.errorBox}>
+                  <IconSymbol name="exclamationmark.triangle.fill" size={18} color={ELAKA_COLORS.scarletRed} />
+                  <Text style={styles.errorText}>{errorMsg}</Text>
+                </View>
+              ) : null}
+
+              {/* STEP 1: PHONE ENTRY */}
+              {step === "phone" && (
             <View style={styles.card}>
               {/* New Account vs Log In Switcher */}
               <View style={styles.modeSwitcher}>
@@ -343,23 +412,27 @@ export default function OnboardingScreen() {
                 />
               </View>
 
+              {Platform.OS === "web" ? (
+                <View nativeID="firebase-recaptcha" />
+              ) : null}
+
               <Pressable
                 onPress={handleRequestOtp}
-                disabled={requestOtpMutation.isPending || phoneInput.trim().length < 10}
+                disabled={isPhoneAuthPending || phoneInput.trim().length < 10}
                 style={({ pressed }) => [
                   styles.primaryBtn,
-                  (requestOtpMutation.isPending || phoneInput.trim().length < 10) &&
+                  (isPhoneAuthPending || phoneInput.trim().length < 10) &&
                     styles.disabledBtn,
                   pressed && { opacity: 0.85 },
                 ]}
               >
-                {requestOtpMutation.isPending ? (
+                {isPhoneAuthPending ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.primaryBtnText}>
                     {authMode === "login"
-                      ? "Send Login Code · লগইন কোড পাঠান"
-                      : "Send 6-Digit Code · কোড পাঠান"}
+                      ? "Verify Phone to Log In · লগইন করুন"
+                      : "Verify My Phone · ফোন যাচাই করুন"}
                   </Text>
                 )}
               </Pressable>
@@ -379,39 +452,25 @@ export default function OnboardingScreen() {
                 </View>
               </View>
             </View>
-          )}
+              )}
 
-          {/* STEP 2: OTP + DISPLAY NAME */}
-          {step === "otp" && (
+              {/* STEP 2: OTP + DISPLAY NAME */}
+              {step === "otp" && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>
                 {isExistingAccount ? "Verify to Log In" : "Enter Verification Code"}
               </Text>
               <Text style={styles.cardSub}>
-                Code sent to <Text style={{ fontWeight: "700", color: ELAKA_COLORS.ink }}>{normalizedPhone}</Text>
+                Firebase sent a verification code to{" "}
+                <Text style={{ fontWeight: "700", color: ELAKA_COLORS.ink }}>{normalizedPhone}</Text>
               </Text>
 
               {isDeviceTransfer ? (
                 <View style={styles.transferNoticeInline}>
                   <IconSymbol name="shield.fill" size={16} color={ELAKA_COLORS.skyBlue} />
                   <Text style={styles.transferNoticeInlineText}>
-                    Existing account found! Verifying this code will restore your profile here and sign out any previous install.
+                    This account is active on another device. Confirm below to move it here and sign out the previous device.
                   </Text>
-                </View>
-              ) : null}
-
-              {previewCode ? (
-                <View style={styles.previewOtpBanner}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.previewOtpLabel}>Preview Mode OTP (SMS Gateway Ready)</Text>
-                    <Text style={styles.previewOtpCode}>{previewCode}</Text>
-                  </View>
-                  <Pressable
-                    onPress={() => setOtpCode(previewCode)}
-                    style={({ pressed }) => [styles.fillBtn, pressed && { opacity: 0.8 }]}
-                  >
-                    <Text style={styles.fillBtnText}>Auto-Fill</Text>
-                  </Pressable>
                 </View>
               ) : null}
 
@@ -442,38 +501,65 @@ export default function OnboardingScreen() {
 
               <Pressable
                 onPress={handleContinueFromOtp}
-                disabled={verifyOtpMutation.isPending}
+                disabled={isPhoneAuthPending || checkFirebasePhoneBindingMutation.isPending}
                 style={({ pressed }) => [
                   styles.primaryBtn,
-                  verifyOtpMutation.isPending && styles.disabledBtn,
+                  (isPhoneAuthPending || checkFirebasePhoneBindingMutation.isPending) &&
+                    styles.disabledBtn,
                   pressed && { opacity: 0.85 },
                 ]}
               >
-                {verifyOtpMutation.isPending ? (
+                {isPhoneAuthPending || checkFirebasePhoneBindingMutation.isPending ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.primaryBtnText}>
                     {isExistingAccount
                       ? "Verify & Log In · লগইন করুন"
-                      : "Next: Choose 2 Nearby Areas →"}
+                      : isPhoneVerified
+                        ? "Continue to Choose Nearby Areas →"
+                        : "Verify Code & Continue · যাচাই করুন"}
                   </Text>
                 )}
               </Pressable>
 
+              {showTransferPrompt ? (
+                <View style={styles.transferPromptBox}>
+                  <Text style={styles.transferPromptTitle}>
+                    Move your account to this device?
+                  </Text>
+                  <Text style={styles.transferPromptSub}>
+                    Confirming will sign out the previous device and move this account here.
+                  </Text>
+                  <Pressable
+                    onPress={() => void handleFinishVerification(true, true)}
+                    disabled={completeFirebaseOnboardingMutation.isPending}
+                    style={({ pressed }) => [
+                      styles.transferPromptBtn,
+                      pressed && { opacity: 0.85 },
+                    ]}
+                  >
+                    {completeFirebaseOnboardingMutation.isPending ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.transferPromptBtnText}>
+                        Move Account Here · এই ডিভাইসে নিন
+                      </Text>
+                    )}
+                  </Pressable>
+                </View>
+              ) : null}
+
               <Pressable
-                onPress={() => {
-                  setErrorMsg(null);
-                  setStep("phone");
-                }}
+                onPress={() => void handleChangePhone()}
                 style={({ pressed }) => [styles.linkBtn, pressed && { opacity: 0.7 }]}
               >
                 <Text style={styles.linkBtnText}>← Change Phone Number</Text>
               </Pressable>
             </View>
-          )}
+              )}
 
-          {/* STEP 3: 2 NEARBY NEIGHBORHOODS */}
-          {step === "neighborhoods" && (
+              {/* STEP 3: 2 NEARBY NEIGHBORHOODS */}
+              {step === "neighborhoods" && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Connect Up To 2 Nearby Areas</Text>
               <Text style={styles.cardSub}>
@@ -640,16 +726,16 @@ export default function OnboardingScreen() {
                   )}
 
                   <Pressable
-                    onPress={handleFinishVerification}
-                    disabled={verifyOtpMutation.isPending}
+                    onPress={() => void handleFinishVerification()}
+                    disabled={completeFirebaseOnboardingMutation.isPending}
                     style={({ pressed }) => [
                       styles.primaryBtn,
                       { marginTop: 12 },
-                      verifyOtpMutation.isPending && styles.disabledBtn,
+                      completeFirebaseOnboardingMutation.isPending && styles.disabledBtn,
                       pressed && { opacity: 0.85 },
                     ]}
                   >
-                    {verifyOtpMutation.isPending ? (
+                    {completeFirebaseOnboardingMutation.isPending ? (
                       <ActivityIndicator color="#FFFFFF" />
                     ) : (
                       <Text style={styles.primaryBtnText}>
@@ -660,24 +746,111 @@ export default function OnboardingScreen() {
                 </>
               )}
             </View>
-          )}
+              )}
 
-          {/* Legal footer */}
-          <Pressable
-            onPress={() => router.push("/legal")}
-            style={({ pressed }) => [styles.legalFooter, pressed && { opacity: 0.7 }]}
-          >
-            <Text style={styles.legalFooterText}>
-              By continuing, you agree to Elaka’s Privacy Policy, Terms & Meetup Safety Guidelines.
-            </Text>
-          </Pressable>
-        </ScrollView>
+              {/* Legal footer */}
+              <Pressable
+                onPress={() => router.push("/legal")}
+                style={({ pressed }) => [styles.legalFooter, pressed && { opacity: 0.7 }]}
+              >
+                <Text style={styles.legalFooterText}>
+                  By continuing, you agree to Elaka’s Privacy Policy, Terms & Meetup Safety Guidelines.
+                </Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </View>
       </KeyboardAvoidingView>
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
+  authLayout: {
+    flex: 1,
+  },
+  webAuthLayout: {
+    flexDirection: "row",
+    minHeight: "100%",
+  },
+  webBrandPanel: {
+    width: "43%",
+    minHeight: "100%",
+    paddingHorizontal: 48,
+    paddingVertical: 44,
+    backgroundColor: ELAKA_COLORS.skyBlueSoft,
+    justifyContent: "space-between",
+  },
+  webBrandIdentity: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+  },
+  webLogoImg: {
+    width: 72,
+    height: 72,
+    borderRadius: 20,
+  },
+  webBrandTitle: {
+    fontSize: 32,
+    fontWeight: "900",
+    color: ELAKA_COLORS.ink,
+    letterSpacing: -0.5,
+  },
+  webBrandBangla: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: ELAKA_COLORS.skyBlue,
+  },
+  webBrandTagline: {
+    fontSize: 12,
+    color: ELAKA_COLORS.muted,
+    marginTop: 2,
+  },
+  webBrandMessage: {
+    maxWidth: 480,
+    gap: 14,
+    marginVertical: 48,
+  },
+  webBrandEyebrow: {
+    color: ELAKA_COLORS.skyBlueDark,
+    fontSize: 11,
+    fontWeight: "900",
+    letterSpacing: 1.5,
+  },
+  webBrandHeadline: {
+    color: ELAKA_COLORS.ink,
+    fontSize: 44,
+    lineHeight: 52,
+    fontWeight: "900",
+    letterSpacing: -1,
+  },
+  webBrandCopy: {
+    color: ELAKA_COLORS.inkSecondary,
+    fontSize: 16,
+    lineHeight: 25,
+    maxWidth: 400,
+  },
+  webBrandFooter: {
+    color: ELAKA_COLORS.skyBlueDark,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  webFormPane: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: "center",
+    backgroundColor: ELAKA_COLORS.cloudWhite,
+  },
+  webScrollContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+    width: "100%",
+    maxWidth: 640,
+    alignSelf: "center",
+    paddingHorizontal: 48,
+    paddingVertical: 40,
+  },
   scrollContent: {
     padding: 20,
     gap: 16,

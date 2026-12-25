@@ -1,0 +1,17 @@
+scripts:
+  buildCommand: pnpm build
+  runCommand: pnpm start
+
+env:
+  - variable: EXPO_PUBLIC_API_BASE_URL
+    value: same-origin
+    availability:
+      - BUILD
+  - variable: EXPO_PUBLIC_ENV
+    value: production
+    availability:
+      - BUILD
+  - variable: ELAKA_APP_HOSTING_WEB_BUILD
+    value: "true"
+    availability:
+      - BUILD

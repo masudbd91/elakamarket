@@ -43,6 +43,7 @@ async function testServer(
   ]),
 ): Promise<string> {
   const app = express();
+  app.set("trust proxy", 1);
   app.use(
     createCorsMiddleware(
       allowedOrigins,
@@ -107,6 +108,33 @@ describe("Mobile API origin and cookie isolation", () => {
     expect(response.status).toBe(403);
   });
 
+  it("allows the exact same-origin host used by App Hosting", async () => {
+    const base = await testServer(false);
+    const sameOrigin = await fetch(`${base}/read`, {
+      headers: { Origin: base },
+    });
+    expect(sameOrigin.status).toBe(200);
+    expect(sameOrigin.headers.get("access-control-allow-origin")).toBe(base);
+
+    const otherOrigin = await fetch(`${base}/read`, {
+      headers: { Origin: base.replace("127.0.0.1", "localhost") },
+    });
+    expect(otherOrigin.status).toBe(403);
+  });
+
+  it("accepts HTTPS same-origin requests forwarded by the hosting proxy", async () => {
+    const base = await testServer(false);
+    const forwardedOrigin = base.replace("http://", "https://");
+    const response = await fetch(`${base}/read`, {
+      headers: {
+        Origin: forwardedOrigin,
+        "X-Forwarded-Proto": "https",
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("access-control-allow-origin")).toBe(forwardedOrigin);
+  });
+
   it.each([
     "https://8081-sandbox.example.test",
     "https://8328-sandbox.example.test",
@@ -131,7 +159,7 @@ describe("Mobile API origin and cookie isolation", () => {
       expect(local.headers.get("access-control-allow-origin")).toBe(origin);
     }
     const guessed = await fetch(`${base}/read`, {
-      headers: { Origin: "http://localhost:8081" },
+      headers: { Origin: "http://localhost:8082" },
     });
     expect(guessed.status).toBe(403);
     expect(isLoopbackApiHost("127.0.0.1")).toBe(true);
@@ -140,6 +168,24 @@ describe("Mobile API origin and cookie isolation", () => {
     expect(isLoopbackApiHost("[::1]")).toBe(true);
     expect(isLoopbackApiHost("[::ffff:7f00:1]")).toBe(true);
     expect(isLoopbackApiHost("3000-sandbox.preview.example.test")).toBe(false);
+  });
+
+  it("allows exact localhost:8081 only for local web development", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const localApi = await testServer(true);
+    const localWeb = await fetch(`${localApi}/read`, {
+      headers: { Origin: "http://localhost:8081" },
+    });
+    expect(localWeb.status).toBe(200);
+    expect(localWeb.headers.get("access-control-allow-origin")).toBe(
+      "http://localhost:8081",
+    );
+
+    vi.stubEnv("NODE_ENV", "production");
+    const productionRequest = await fetch(`${localApi}/read`, {
+      headers: { Origin: "http://localhost:8081" },
+    });
+    expect(productionRequest.status).toBe(403);
   });
 
   it("rejects localhost for a remote API even in development mode", async () => {
@@ -186,6 +232,28 @@ describe("Mobile API origin and cookie isolation", () => {
     const native = await fetch(`${base}/write`, { method: "POST" });
     expect(native.status).toBe(200);
     expect(native.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("allows Firebase identity and device headers in credentialed browser preflights", async () => {
+    const origin = "https://8081-sandbox.example.test";
+    const base = await testServer();
+    const response = await fetch(`${base}/write`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "x-firebase-id-token,x-elaka-device-id",
+      },
+    });
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBe(origin);
+    expect(response.headers.get("access-control-allow-headers")?.toLowerCase()).toContain(
+      "x-firebase-id-token",
+    );
+    expect(response.headers.get("access-control-allow-headers")?.toLowerCase()).toContain(
+      "x-elaka-device-id",
+    );
   });
 
   it("keeps session cookies host-only across different sandbox API hosts", () => {

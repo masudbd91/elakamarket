@@ -27,6 +27,24 @@ const requireUser = t.middleware(async (opts) => {
 
 export const protectedProcedure = t.procedure.use(requireUser);
 
+export const firebaseProtectedProcedure = t.procedure.use(
+  t.middleware(async ({ ctx, next }) => {
+    if (!ctx.firebaseAuthUser) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "A verified Firebase ID token is required.",
+      });
+    }
+
+    return next({
+      ctx: {
+        ...ctx,
+        firebaseAuthUser: ctx.firebaseAuthUser,
+      },
+    });
+  }),
+);
+
 export const adminProcedure = t.procedure.use(
   t.middleware(async (opts) => {
     const { ctx, next } = opts;

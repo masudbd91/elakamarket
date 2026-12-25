@@ -7,7 +7,8 @@ import {
   isEligibleSecondaryNeighborhood,
   normalizeBangladeshPhone,
 } from "../shared/elaka";
-import { appRouter } from "../server/routers";
+import { elakaRouter as legacyElakaRouter } from "../server/elaka-router";
+import { router } from "../server/_core/trpc";
 import { closeDb, getDb } from "../server/db";
 import { hashElakaSessionToken } from "../server/_core/context";
 import type { TrpcContext } from "../server/_core/context";
@@ -15,13 +16,16 @@ import { elakaSessions } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 import { getOwnedElakaMediaKey } from "../server/storage";
 
+const legacyTestRouter = router({ elaka: legacyElakaRouter });
+
 function createTestCaller(overrides?: Partial<TrpcContext>) {
-  return appRouter.createCaller({
+  return legacyTestRouter.createCaller({
     req: { headers: {} } as any,
     res: { clearCookie: () => {} } as any,
     user: null,
     elakaUser: null,
     elakaSessionToken: null,
+    firebaseAuthUser: null,
     ...overrides,
   });
 }

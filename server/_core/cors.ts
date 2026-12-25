@@ -88,8 +88,20 @@ function originHasLoopbackHostname(origin: string): boolean {
   }
 }
 
+function isSameOriginRequest(origin: string, protocol: string, host: string | undefined): boolean {
+  if (!host) return false;
+  try {
+    return new URL(origin).origin === `${protocol}://${host}`.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function configuredLocalExpoWebOrigins(): Set<string> {
   const origins = new Set<string>();
+  if (process.env.NODE_ENV !== "production") {
+    origins.add("http://localhost:8081");
+  }
   for (const name of ["EXPO_PACKAGER_PROXY_URL", "EXPO_WEB_PREVIEW_URL"] as const) {
     const origin = configuredOrigin(name);
     if (!origin) continue;
@@ -113,11 +125,12 @@ export function createCorsMiddleware(
       return;
     }
     const loopbackOrigin = originHasLoopbackHostname(origin);
+    const sameOrigin = isSameOriginRequest(origin, req.protocol, req.get("host"));
     const allowedLocalOrigin =
       localApiRequest(req.hostname) && configuredLocalExpoWebOrigins().has(origin);
     const allowedConfiguredOrigin =
       !loopbackOrigin && allowedOrigins.has(origin);
-    if (!allowedConfiguredOrigin && !allowedLocalOrigin) {
+    if (!sameOrigin && !allowedConfiguredOrigin && !allowedLocalOrigin) {
       res.status(403).json({ error: "origin_not_allowed" });
       return;
     }
@@ -129,7 +142,7 @@ export function createCorsMiddleware(
     );
     res.header(
       "Access-Control-Allow-Headers",
-      "Content-Type, Accept, Authorization, X-Requested-With",
+      "Content-Type, Accept, Authorization, X-Firebase-ID-Token, X-Elaka-Device-ID, X-Requested-With",
     );
     res.header("Access-Control-Allow-Credentials", "true");
     if (req.method === "OPTIONS") {

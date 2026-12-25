@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Alert,
   ActivityIndicator,
   Pressable,
   ScrollView,
@@ -66,8 +67,24 @@ export default function ListingDetailScreen() {
       router.push({ pathname: "/chat/[id]", params: { id: String(item.existingThreadId) } });
       return;
     }
-    const res = await startChatMutation.mutateAsync({ listingId: item.id });
-    router.push({ pathname: "/chat/[id]", params: { id: String(res.threadId) } });
+    if (item.existingRequestId) {
+      Alert.alert("Chat request pending", "The seller must accept your request before chat opens.");
+      return;
+    }
+    try {
+      const result = await startChatMutation.mutateAsync({ listingId: item.id });
+      if (result.threadId) {
+        router.push({ pathname: "/chat/[id]", params: { id: String(result.threadId) } });
+        return;
+      }
+      await detailQuery.refetch();
+      Alert.alert("Request sent", "The seller must accept your request before chat opens.");
+    } catch (error) {
+      Alert.alert(
+        "Could not request chat",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+    }
   };
 
   if (detailQuery.isLoading || !item) {
@@ -257,10 +274,14 @@ export default function ListingDetailScreen() {
           >
             <Text style={styles.chatCtaText}>
               {startChatMutation.isPending
-                ? "Opening..."
+                ? "Sending..."
                 : item.status === "sold"
                   ? "Sold Out"
-                  : "Chat · মেসেজ"}
+                  : item.existingThreadId
+                    ? "Open Chat"
+                    : item.existingRequestId
+                      ? "Request Pending"
+                      : "Request Chat"}
             </Text>
           </Pressable>
         )}

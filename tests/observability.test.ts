@@ -1,5 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Server } from "node:http";
+
+vi.mock("../server/readiness", () => ({
+  checkReadiness: async () => ({ ready: true, firebase: "connected" }),
+}));
+
 import { createApp } from "../server/_core/index";
 import { sanitizeLogFields } from "../server/_core/observability";
 

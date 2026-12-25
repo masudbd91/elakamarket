@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -15,7 +15,9 @@ import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
-import { resolveAssetUrl } from "@/lib/elaka-device";
+import { getApiBaseUrl } from "@/constants/oauth";
+import { getCurrentFirebaseIdToken } from "@/lib/firebase-phone-auth";
+import { getOrCreateDeviceId, resolveAssetUrl } from "@/lib/elaka-device";
 import { trpc } from "@/lib/trpc";
 import {
   CHAT_QUICK_REPLIES,
@@ -30,7 +32,28 @@ export default function ChatRoomScreen() {
   const threadId = Number(id);
   const [draft, setDraft] = useState("");
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [chatMediaHeaders, setChatMediaHeaders] = useState<Record<string, string> | null>(null);
   const listRef = useRef<FlatList>(null);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([getCurrentFirebaseIdToken(), getOrCreateDeviceId()])
+      .then(([token, deviceId]) => {
+        if (!token) throw new Error("Chat media authentication is unavailable.");
+        if (active) {
+          setChatMediaHeaders({
+            "x-firebase-id-token": token,
+            "x-elaka-device-id": deviceId,
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setChatMediaHeaders(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const utils = trpc.useUtils();
   const threadQuery = trpc.elaka.chats.messages.useQuery(
@@ -63,7 +86,11 @@ export default function ChatRoomScreen() {
     try {
       const uploaded = await pickAndUpload();
       if (uploaded) {
-        sendMutation.mutate({ threadId, body: draft.trim() || undefined, imageUrl: uploaded.url });
+        sendMutation.mutate({
+          threadId,
+          body: draft.trim() || undefined,
+          imageUrl: uploaded.storagePath,
+        });
       }
     } catch {
       // The picker/helper provides a native cancellation-safe flow; leave the composer usable.
@@ -169,7 +196,14 @@ export default function ChatRoomScreen() {
                 style={[styles.bubble, item.isMine ? styles.bubbleMine : styles.bubblePeer]}
               >
                 {item.imageUrl ? (
-                  <Image source={{ uri: resolveAssetUrl(item.imageUrl)! }} style={styles.messageImage} contentFit="cover" />
+                  <Image
+                    source={{
+                      uri: `${getApiBaseUrl()}${item.imageUrl}`,
+                      headers: chatMediaHeaders ?? undefined,
+                    }}
+                    style={styles.messageImage}
+                    contentFit="cover"
+                  />
                 ) : null}
                 {item.body !== "[Image]" ? (
                   <Text

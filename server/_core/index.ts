@@ -4,18 +4,20 @@ import fs from "fs";
 import { createServer } from "http";
 import path from "path";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
-import { registerMediaRoutes } from "./storageProxy";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { createCorsMiddleware } from "./cors";
 import { clearLegacySessionCookie } from "./cookies";
 import { requestErrorLoggingMiddleware, requestLoggingMiddleware } from "./observability";
 import { checkReadiness } from "../readiness";
-import { closeDb } from "../db";
+import { getFirebaseAdmin } from "../firebase-admin";
+import { resolveFirebaseIdToken } from "./firebase-auth";
+import { TRPCError } from "@trpc/server";
 
 export function createApp() {
   const app = express();
 
+  app.set("trust proxy", 1);
   app.use(requestLoggingMiddleware());
   app.use(createCorsMiddleware());
   app.use(clearLegacySessionCookie());
@@ -61,10 +63,112 @@ a{color:#176a9b}small{color:#5d6b7a}.brand{font-size:18px;font-weight:700}
     `));
   });
 
-  registerMediaRoutes(app);
-
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, timestamp: Date.now() });
+  });
+
+  app.get("/api/chat-media/:threadId/:messageId", (req, res, next) => {
+    void (async () => {
+      const threadId = Number(req.params.threadId);
+      const messageId = Number(req.params.messageId);
+      if (!Number.isSafeInteger(threadId) || threadId < 1 ||
+          !Number.isSafeInteger(messageId) || messageId < 1) {
+        res.sendStatus(404);
+        return;
+      }
+
+      let firebaseAuthUser;
+      try {
+        firebaseAuthUser = await resolveFirebaseIdToken(req.headers);
+      } catch (error) {
+        if (error instanceof TRPCError && error.code === "UNAUTHORIZED") {
+          res.sendStatus(401);
+          return;
+        }
+        throw error;
+      }
+      if (!firebaseAuthUser) {
+        res.sendStatus(401);
+        return;
+      }
+
+      const rawDeviceId = req.headers["x-elaka-device-id"];
+      const deviceId = Array.isArray(rawDeviceId) ? rawDeviceId[0] : rawDeviceId;
+      if (!deviceId) {
+        res.sendStatus(401);
+        return;
+      }
+
+      const firestore = getFirebaseAdmin().firestore;
+      const [userSnapshot, threadSnapshot, messageSnapshot] = await Promise.all([
+        firestore.collection("elaka_users").doc(firebaseAuthUser.uid).get(),
+        firestore.collection("chat_threads").doc(String(threadId)).get(),
+        firestore.collection("chat_messages").doc(String(messageId)).get(),
+      ]);
+      if (!userSnapshot.exists || !threadSnapshot.exists || !messageSnapshot.exists) {
+        res.sendStatus(404);
+        return;
+      }
+
+      const user = userSnapshot.data()!;
+      const thread = threadSnapshot.data()!;
+      const message = messageSnapshot.data()!;
+      const isParticipant =
+        user.authUid === firebaseAuthUser.uid &&
+        user.deviceId === deviceId &&
+        Array.isArray(thread.memberAuthUids) &&
+        thread.memberAuthUids.includes(firebaseAuthUser.uid) &&
+        (
+          (thread.buyerAuthUid === firebaseAuthUser.uid && thread.buyerId === user.id) ||
+          (thread.sellerAuthUid === firebaseAuthUser.uid && thread.sellerId === user.id)
+        );
+      if (!isParticipant) {
+        res.sendStatus(403);
+        return;
+      }
+      if (message.threadId !== threadId) {
+        res.sendStatus(404);
+        return;
+      }
+      if (!Number.isSafeInteger(thread.requestId) || thread.requestId < 1) {
+        res.sendStatus(403);
+        return;
+      }
+      const request = await firestore.collection("chat_requests")
+        .doc(String(thread.requestId))
+        .get();
+      if (
+        !request.exists ||
+        request.get("status") !== "accepted" ||
+        request.get("requesterId") !== thread.buyerId ||
+        request.get("recipientId") !== thread.sellerId ||
+        request.get("requesterAuthUid") !== thread.buyerAuthUid ||
+        request.get("recipientAuthUid") !== thread.sellerAuthUid ||
+        (request.get("listingId") ?? null) !== (thread.listingId ?? null)
+      ) {
+        res.sendStatus(403);
+        return;
+      }
+      const expectedPath = `media/chat/${threadId}/${message.senderAuthUid}/${message.id}.jpg`;
+      if (message.imageUrl !== expectedPath) {
+        res.sendStatus(404);
+        return;
+      }
+
+      const file = getFirebaseAdmin().storage.bucket().file(expectedPath);
+      const [metadata] = await file.getMetadata();
+      const contentType = metadata.contentType;
+      if (!contentType || !["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+        res.sendStatus(404);
+        return;
+      }
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      const stream = file.createReadStream();
+      stream.once("error", next);
+      stream.pipe(res);
+    })().catch(next);
   });
 
   const readiness = async (_req: express.Request, res: express.Response) => {
@@ -114,12 +218,6 @@ export async function startServer() {
     forceExit.unref();
 
     server.close(async (error) => {
-      try {
-        await closeDb();
-      } catch (closeError) {
-        console.error("[api] failed to close database pool", closeError);
-        error = error ?? (closeError instanceof Error ? closeError : new Error(String(closeError)));
-      }
       clearTimeout(forceExit);
       if (error) {
         console.error("[api] graceful shutdown failed", error);

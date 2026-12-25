@@ -39,8 +39,13 @@ import {
   MAX_SECONDARY_NEIGHBORHOOD_KM,
   normalizeBangladeshPhone,
 } from "../shared/elaka";
-import { publicProcedure, router } from "./_core/trpc";
+import {
+  firebaseProtectedProcedure,
+  publicProcedure,
+  router,
+} from "./_core/trpc";
 import { hashElakaSessionToken } from "./_core/context";
+import { decideFirebasePhoneBinding } from "./_core/firebase-phone-binding";
 import { getDb } from "./db";
 import { ensureElakaSeeded } from "./seed";
 import {
@@ -182,6 +187,74 @@ async function requireDb() {
   return db;
 }
 
+function requireFirebaseBangladeshPhone(phoneNumber: string | undefined): string {
+  if (!phoneNumber) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "The verified Firebase account does not contain a phone number.",
+    });
+  }
+  const normalized = normalizeBangladeshPhone(phoneNumber);
+  if (!normalized.ok) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Elaka requires a verified Bangladesh mobile number.",
+    });
+  }
+  return normalized.e164;
+}
+
+async function loadFirebasePhoneBinding(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  phone: string,
+  deviceId: string,
+  allowDeviceTransfer = false,
+) {
+  const [byDevice, byPhone] = await Promise.all([
+    db
+      .select()
+      .from(elakaUsers)
+      .where(eq(elakaUsers.deviceId, deviceId))
+      .limit(1),
+    db
+      .select()
+      .from(elakaUsers)
+      .where(eq(elakaUsers.phone, phone))
+      .limit(1),
+  ]);
+  const accountByDevice = byDevice[0] ?? null;
+  const accountByPhone = byPhone[0] ?? null;
+  const decision = decideFirebasePhoneBinding(
+    phone,
+    deviceId,
+    accountByDevice,
+    accountByPhone,
+    allowDeviceTransfer,
+  );
+  return { accountByDevice, accountByPhone, decision };
+}
+
+function throwFirebaseBindingConflict(
+  kind: "device-conflict" | "transfer-required",
+): never {
+  throw new TRPCError({
+    code: "CONFLICT",
+    message:
+      kind === "device-conflict"
+        ? "This device is already bound to a different phone number."
+        : "This phone number is already verified on another device. Confirm the account transfer to continue.",
+  });
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (("code" in error && error.code === "ER_DUP_ENTRY") ||
+      ("errno" in error && error.errno === 1062))
+  );
+}
+
 async function generatePublicUserId(
   db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
 ): Promise<string> {
@@ -291,8 +364,6 @@ function requireOwnedElakaMediaUrl(
   }
 }
 
-const OTP_PREVIEW_FLAG = "1";
-
 export function hashOtpCode(code: string): string {
   return crypto.createHash("sha256").update(code, "utf8").digest("hex");
 }
@@ -317,13 +388,7 @@ export function otpCodeMatches(
 }
 
 function isPreviewOtpAllowed(): boolean {
-  if (process.env.NODE_ENV === "production") return false;
-  // Test mode remains preview-capable so the existing no-SMS test suite keeps
-  // working. Development/staging must opt in explicitly.
-  return (
-    process.env.NODE_ENV === "test" ||
-    process.env.ELAKA_ALLOW_PREVIEW_OTP === OTP_PREVIEW_FLAG
-  );
+  return process.env.NODE_ENV === "test";
 }
 
 /**
@@ -518,6 +583,207 @@ export const elakaRouter = router({
     }),
   }),
   auth: router({
+    checkFirebasePhoneBinding: firebaseProtectedProcedure
+      .input(z.object({ deviceId: z.string().min(8).max(128) }))
+      .mutation(async ({ ctx, input }) => {
+        await enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "auth-firebase-binding",
+          { deviceId: input.deviceId },
+          { limit: 30, windowMs: 15 * 60 * 1000 },
+        );
+        const phone = requireFirebaseBangladeshPhone(
+          ctx.firebaseAuthUser.phone_number,
+        );
+        const db = await requireDb();
+        const { decision } = await loadFirebasePhoneBinding(
+          db,
+          phone,
+          input.deviceId,
+        );
+        if (decision.kind === "device-conflict") {
+          throwFirebaseBindingConflict("device-conflict");
+        }
+        return {
+          isExistingAccount:
+            decision.kind === "same-device" ||
+            decision.kind === "transfer-required",
+          isDeviceTransfer: decision.kind === "transfer-required",
+          isReturningSameDevice: decision.kind === "same-device",
+        };
+      }),
+
+    completeFirebaseOnboarding: firebaseProtectedProcedure
+      .input(
+        z.object({
+          deviceId: z.string().min(8).max(128),
+          allowDeviceTransfer: z.boolean().default(false),
+          displayName: z.string().trim().min(2).max(60).optional(),
+          primaryNeighborhoodId: z.number().int().positive().optional(),
+          secondaryNeighborhoodId: z
+            .number()
+            .int()
+            .positive()
+            .nullable()
+            .optional(),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        await enforceRateLimit(
+          ctx.req,
+          ctx.res,
+          "auth-firebase-onboarding",
+          { deviceId: input.deviceId },
+          { limit: 12, windowMs: 15 * 60 * 1000 },
+        );
+        const phone = requireFirebaseBangladeshPhone(
+          ctx.firebaseAuthUser.phone_number,
+        );
+        const db = await requireDb();
+        const { accountByPhone, decision } = await loadFirebasePhoneBinding(
+          db,
+          phone,
+          input.deviceId,
+          input.allowDeviceTransfer,
+        );
+        if (decision.kind === "device-conflict") {
+          throwFirebaseBindingConflict("device-conflict");
+        }
+        if (decision.kind === "transfer-required") {
+          throwFirebaseBindingConflict("transfer-required");
+        }
+
+        const allNb = await db.select().from(neighborhoods);
+        const nbMap = new Map(allNb.map((n) => [n.id, n]));
+        let userRecord: ElakaUser;
+
+        if (decision.kind === "same-device" || decision.kind === "transfer") {
+          if (!accountByPhone) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "The phone account changed. Please verify again.",
+            });
+          }
+          if (decision.kind === "transfer") {
+            try {
+              await db
+                .update(elakaUsers)
+                .set({ deviceId: input.deviceId })
+                .where(eq(elakaUsers.id, accountByPhone.id));
+            } catch (error) {
+              if (isDuplicateKeyError(error)) {
+                throwFirebaseBindingConflict("device-conflict");
+              }
+              throw error;
+            }
+            await db
+              .delete(elakaSessions)
+              .where(eq(elakaSessions.userId, accountByPhone.id));
+            userRecord = { ...accountByPhone, deviceId: input.deviceId };
+          } else {
+            userRecord = accountByPhone;
+          }
+        } else {
+          const displayName = input.displayName?.trim();
+          if (!displayName || displayName.length < 2) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Please enter your name to finish setting up your account.",
+            });
+          }
+          const primaryId = input.primaryNeighborhoodId;
+          if (!primaryId) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Please select your primary neighborhood first.",
+            });
+          }
+          const primaryNb = nbMap.get(primaryId);
+          if (!primaryNb) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Selected primary neighborhood not found.",
+            });
+          }
+          const secondaryId = input.secondaryNeighborhoodId ?? null;
+          if (secondaryId !== null) {
+            const secondaryNb = nbMap.get(secondaryId);
+            if (!secondaryNb) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: "Selected nearby neighborhood not found.",
+              });
+            }
+            const eligibility = isEligibleSecondaryNeighborhood(
+              primaryNb,
+              secondaryNb,
+            );
+            if (!eligibility.eligible) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: `Your second neighborhood must be within ${MAX_SECONDARY_NEIGHBORHOOD_KM} km of ${primaryNb.nameEn}.`,
+              });
+            }
+          }
+
+          const palette = [
+            "#2C99D6",
+            "#EB2F33",
+            "#1E7CB3",
+            "#0F766E",
+            "#D97706",
+          ];
+          const avatarColor = palette[crypto.randomInt(0, palette.length)]!;
+          try {
+            const [inserted] = await db
+              .insert(elakaUsers)
+              .values({
+                publicUserId: await generatePublicUserId(db),
+                phone,
+                deviceId: input.deviceId,
+                displayName,
+                avatarColor,
+                trustScoreTenths: 365,
+                primaryNeighborhoodId: primaryId,
+                secondaryNeighborhoodId: secondaryId,
+                activeScope: secondaryId ? "both" : "primary",
+              })
+              .$returningId();
+            const createdRows = await db
+              .select()
+              .from(elakaUsers)
+              .where(eq(elakaUsers.id, inserted!.id))
+              .limit(1);
+            userRecord = createdRows[0]!;
+          } catch (error) {
+            if (isDuplicateKeyError(error)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "This phone number or device is already linked to an account.",
+              });
+            }
+            throw error;
+          }
+        }
+
+        const token = crypto.randomBytes(32).toString("hex");
+        await db.insert(elakaSessions).values({
+          tokenHash: hashElakaSessionToken(token),
+          userId: userRecord.id,
+          deviceId: input.deviceId,
+          expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+        });
+        if (typeof ctx.res.cookie === "function") {
+          ctx.res.cookie(
+            getElakaSessionCookieName(ctx.req),
+            token,
+            getElakaSessionCookieOptions(ctx.req),
+          );
+        }
+        return { token, user: hydrateUserProfile(userRecord, nbMap) };
+      }),
+
     deviceStatus: publicProcedure
       .input(z.object({ deviceId: z.string().min(8).max(128) }))
       .query(async ({ ctx, input }) => {
@@ -566,6 +832,7 @@ export const elakaRouter = router({
         };
       }),
 
+    // Legacy custom OTP endpoint retained during the Firebase Phone Auth cutover.
     requestOtp: publicProcedure
       .input(
         z.object({

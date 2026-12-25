@@ -26,27 +26,41 @@ const env = {
   androidPackage: bundleId,
 };
 
-const productionApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || "";
-const isReleaseBuild =
+const configuredApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || "";
+const sameOriginApiRequested = configuredApiBaseUrl === "same-origin";
+const sameOriginApiRouting =
+  sameOriginApiRequested && process.env.ELAKA_APP_HOSTING_WEB_BUILD === "true";
+const isLocalWebBuild =
+  process.env.ELAKA_LOCAL_WEB_BUILD === "true" &&
+  process.env.EXPO_PUBLIC_ENV === "local" &&
+  process.env.EXPO_PUBLIC_API_BASE_URL === "http://localhost:3000" &&
+  !process.env.EAS_BUILD_PROFILE &&
+  process.env.APP_ENV !== "production";
+const isReleaseBuild = !isLocalWebBuild && (
   process.env.EAS_BUILD_PROFILE === "production" ||
   process.env.NODE_ENV === "production" ||
   process.env.APP_ENV === "production" ||
-  process.env.EXPO_PUBLIC_ENV === "production";
+  process.env.EXPO_PUBLIC_ENV === "production"
+);
 
 const isEphemeralApiBaseUrl = (value: string) =>
   /(^|\/\/)(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$)/i.test(value) ||
   /(^|\/\/)[^/]*(manus\.computer|ngrok|sandbox)[^/]*(\/|$)/i.test(value) ||
   /:\d{2,5}(\/|$)/.test(value);
 
-const apiBaseUrl =
-  process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || productionApiBaseUrl;
+const apiBaseUrl = sameOriginApiRouting ? "" : configuredApiBaseUrl;
 const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ?? "";
 
 if (isReleaseBuild) {
   const validationErrors: string[] = [];
-  if (!apiBaseUrl || isEphemeralApiBaseUrl(apiBaseUrl)) {
+  if (sameOriginApiRequested && !sameOriginApiRouting) {
     validationErrors.push(
-      "EXPO_PUBLIC_API_BASE_URL must be a non-empty, stable production URL (not localhost, a sandbox, ngrok, or a development port)",
+      "same-origin API routing is reserved for the App Hosting web build; native release builds require an API URL",
+    );
+  }
+  if (!sameOriginApiRouting && (!apiBaseUrl || isEphemeralApiBaseUrl(apiBaseUrl))) {
+    validationErrors.push(
+      "EXPO_PUBLIC_API_BASE_URL must be a stable production URL or the same-origin marker",
     );
   }
   if (!googleMapsApiKey) {
@@ -89,6 +103,7 @@ const config: ExpoConfig = {
   },
   android: {
     versionCode: 2,
+    googleServicesFile: "./google-services.json",
     adaptiveIcon: {
       backgroundColor: "#2C99D6",
       foregroundImage: "./assets/images/android-icon-foreground.png",
@@ -124,6 +139,7 @@ const config: ExpoConfig = {
   plugins: [
     "expo-asset",
     "expo-router",
+    "@react-native-firebase/app",
     [
       "expo-location",
       {

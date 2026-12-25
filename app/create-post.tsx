@@ -28,6 +28,7 @@ export default function CreateCommunityPostScreen() {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imagePath, setImagePath] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [neighborhoodId, setNeighborhoodId] = useState<number>(
     user?.primaryNeighborhoodId ?? 1,
@@ -69,7 +70,7 @@ export default function CreateCommunityPostScreen() {
         title: title.trim(),
         body: body.trim(),
         neighborhoodId,
-        imageUrl,
+        imageUrl: imagePath,
       });
     } catch (err: any) {
       setErrorMsg(err?.message || "Failed to publish post.");
@@ -104,7 +105,10 @@ export default function CreateCommunityPostScreen() {
                 setErrorMsg(null);
                 try {
                   const uploaded = await pickAndUpload();
-                  if (uploaded) setImageUrl(uploaded.url);
+                  if (uploaded) {
+                    setImageUrl(uploaded.url);
+                    setImagePath(uploaded.storagePath);
+                  }
                 } catch (err: any) {
                   setErrorMsg(err?.message || "Image upload failed.");
                 } finally {
@@ -123,7 +127,13 @@ export default function CreateCommunityPostScreen() {
             {resolveAssetUrl(imageUrl) ? (
               <View style={styles.previewWrap}>
                 <Image source={{ uri: resolveAssetUrl(imageUrl)! }} style={styles.previewImg} contentFit="cover" />
-                <Pressable onPress={() => setImageUrl(null)} style={styles.removePhotoBtn}>
+                <Pressable
+                  onPress={() => {
+                    setImageUrl(null);
+                    setImagePath(null);
+                  }}
+                  style={styles.removePhotoBtn}
+                >
                   <IconSymbol name="xmark" size={14} color="#FFFFFF" />
                 </Pressable>
               </View>

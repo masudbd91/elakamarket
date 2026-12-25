@@ -17,6 +17,7 @@ import { IconSymbol } from "@/components/ui/icon-symbol";
 import { useElaka, type ElakaUserProfile } from "@/lib/elaka-context";
 import { resolveAssetUrl } from "@/lib/elaka-device";
 import { trpc } from "@/lib/trpc";
+import { signOutFirebaseUser } from "@/lib/firebase-phone-auth";
 import { ELAKA_COLORS, formatBdt, formatRelativeTime } from "@/shared/elaka";
 
 type ActivityTab = "mine" | "saved" | "posts";
@@ -85,6 +86,7 @@ export default function ProfileScreen() {
   const handleDeleteAccount = async () => {
     await deleteAccountMutation.mutateAsync();
     setDeleteModalOpen(false);
+    await signOutFirebaseUser();
     await resetDeletedSession();
     router.replace("/onboarding");
   };

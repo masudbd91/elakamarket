@@ -6,41 +6,134 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function isOwner(uid) {
-      return signedIn() && request.auth.uid == uid;
+    function currentUserId() {
+      return firestore.get(
+        /databases/(default)/documents/elaka_users/$(request.auth.uid)
+      ).data.id;
     }
 
     function isImage() {
       return request.resource != null &&
-        request.resource.contentType.matches('image/.*');
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
     }
 
     function underLimit() {
-      return request.resource != null && request.resource.size < 5242880;
+      return request.resource != null && request.resource.size <= 5242880;
     }
 
-    match /users/{uid}/{fileName} {
-      allow read: if signedIn();
-      allow write: if isOwner(uid) && isImage() && underLimit();
-      allow delete: if isOwner(uid);
+    function isThreadMember(threadId) {
+      let thread = firestore.get(
+        /databases/(default)/documents/chat_threads/$(threadId)
+      ).data;
+      let chatRequest = firestore.get(
+        /databases/(default)/documents/chat_requests/$(thread.requestId)
+      ).data;
+      return signedIn() &&
+        chatRequest.status == 'accepted' &&
+        chatRequest.requesterId == thread.buyerId &&
+        chatRequest.recipientId == thread.sellerId &&
+        chatRequest.requesterAuthUid == thread.buyerAuthUid &&
+        chatRequest.recipientAuthUid == thread.sellerAuthUid &&
+        chatRequest.listingId == thread.listingId &&
+        request.auth.uid in thread.memberAuthUids &&
+        (
+          (thread.buyerAuthUid == request.auth.uid && thread.buyerId == currentUserId()) ||
+          (thread.sellerAuthUid == request.auth.uid && thread.sellerId == currentUserId())
+        );
     }
 
-    match /listings/{uid}/{fileName} {
-      allow read: if signedIn();
-      allow write: if isOwner(uid) && isImage() && underLimit();
-      allow delete: if isOwner(uid);
+    function inNeighborhood(neighborhoodId) {
+      let user = firestore.get(
+        /databases/(default)/documents/elaka_users/$(request.auth.uid)
+      ).data;
+      return signedIn() && (
+        neighborhoodId == user.primaryNeighborhoodId ||
+        neighborhoodId == user.secondaryNeighborhoodId
+      );
     }
 
-    match /community/{uid}/{fileName} {
-      allow read: if signedIn();
-      allow write: if isOwner(uid) && isImage() && underLimit();
-      allow delete: if isOwner(uid);
+    function canReadListingMedia(authUid, listingId) {
+      let listing = firestore.get(
+        /databases/(default)/documents/listings/$(listingId)
+      ).data;
+      return signedIn() &&
+        listing.sellerAuthUid == authUid &&
+        listing.imagePath == 'media/listings/' + authUid + '/' + listingId + '/image' &&
+        listing.imageCount == 1 &&
+        inNeighborhood(listing.neighborhoodId);
     }
 
-    match /chat/{uid}/{fileName} {
-      allow read: if signedIn();
-      allow write: if isOwner(uid) && isImage() && underLimit();
-      allow delete: if isOwner(uid);
+    function canReadCommunityMedia(authUid, postId) {
+      let post = firestore.get(
+        /databases/(default)/documents/community_posts/$(postId)
+      ).data;
+      return signedIn() &&
+        post.authorAuthUid == authUid &&
+        post.imageUrl == 'media/community/' + authUid + '/' + postId + '/image' &&
+        post.imageCount == 1 &&
+        inNeighborhood(post.neighborhoodId);
+    }
+
+    function isListingOwner(authUid, listingId) {
+      let listing = firestore.get(
+        /databases/(default)/documents/listings/$(listingId)
+      ).data;
+      return signedIn() && request.auth.uid == authUid &&
+        listing.sellerAuthUid == authUid &&
+        listing.sellerId == currentUserId() &&
+        listing.imagePath == 'media/listings/' + authUid + '/' + listingId + '/image' &&
+        listing.imageCount == 1;
+    }
+
+    function isPostOwner(authUid, postId) {
+      let post = firestore.get(
+        /databases/(default)/documents/community_posts/$(postId)
+      ).data;
+      return signedIn() && request.auth.uid == authUid &&
+        post.authorAuthUid == authUid &&
+        post.authorId == currentUserId() &&
+        post.imageUrl == 'media/community/' + authUid + '/' + postId + '/image' &&
+        post.imageCount == 1;
+    }
+
+    // Chat media is private. The path contains the thread ID, so access can
+    // be checked against the migrated chat_threads document.
+    match /media/chat/{threadId}/{authUid}/{fileName} {
+      allow read: if isThreadMember(threadId);
+      allow write: if isThreadMember(threadId) &&
+        request.auth.uid == authUid && isImage() && underLimit();
+      allow delete: if isThreadMember(threadId) &&
+        request.auth.uid == authUid;
+    }
+
+    // Resource media is visible only in its owning/connected resource scope.
+    match /media/listings/{authUid}/{listingId}/{fileName} {
+      allow read: if fileName == 'image' && canReadListingMedia(authUid, listingId);
+      allow write: if fileName == 'image' &&
+        isListingOwner(authUid, listingId) &&
+        request.auth.uid == authUid &&
+        isImage() && underLimit();
+      allow delete: if fileName == 'image' &&
+        isListingOwner(authUid, listingId) &&
+        request.auth.uid == authUid;
+    }
+
+    match /media/community/{authUid}/{postId}/{fileName} {
+      allow read: if fileName == 'image' && canReadCommunityMedia(authUid, postId);
+      allow write: if fileName == 'image' &&
+        isPostOwner(authUid, postId) &&
+        request.auth.uid == authUid &&
+        isImage() && underLimit();
+      allow delete: if fileName == 'image' &&
+        isPostOwner(authUid, postId) &&
+        request.auth.uid == authUid;
+    }
+
+    match /media/users/{authUid}/{fileName} {
+      allow read: if signedIn() && request.auth.uid == authUid;
+      allow write: if signedIn() && request.auth.uid == authUid &&
+        isImage() && underLimit();
+      allow delete: if signedIn() && request.auth.uid == authUid;
     }
 
     match /{allPaths=**} {

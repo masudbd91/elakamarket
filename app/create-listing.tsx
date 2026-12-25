@@ -42,12 +42,12 @@ export default function CreateListingScreen() {
   );
   const [description, setDescription] = useState("");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imagePath, setImagePath] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const { pickAndUpload } = useElakaImageUpload(750 * 1024);
 
   const utils = trpc.useUtils();
-  const uploadMutation = trpc.elaka.media.uploadImage.useMutation();
   const createMutation = trpc.elaka.listings.create.useMutation({
     onSuccess: (res) => {
       void utils.elaka.listings.feed.invalidate();
@@ -71,7 +71,10 @@ export default function CreateListingScreen() {
     setErrorMsg(null);
     try {
       const uploaded = await pickAndUpload();
-      if (uploaded) setImageUrl(uploaded.url);
+      if (uploaded) {
+        setImageUrl(uploaded.url);
+        setImagePath(uploaded.storagePath);
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || "Image upload failed.");
     } finally {
@@ -110,7 +113,7 @@ export default function CreateListingScreen() {
         condition,
         neighborhoodId,
         meetupLandmark: meetupLandmark.trim(),
-        imageUrl,
+        imageUrl: imagePath,
       });
     } catch (err: any) {
       setErrorMsg(err?.message || "Failed to publish listing.");
@@ -165,7 +168,13 @@ export default function CreateListingScreen() {
             {resolvedPreview ? (
               <View style={styles.previewWrap}>
                 <Image source={{ uri: resolvedPreview }} style={styles.previewImg} contentFit="cover" />
-                <Pressable onPress={() => setImageUrl(null)} style={styles.removePhotoBtn}>
+                <Pressable
+                  onPress={() => {
+                    setImageUrl(null);
+                    setImagePath(null);
+                  }}
+                  style={styles.removePhotoBtn}
+                >
                   <IconSymbol name="xmark" size={14} color="#FFFFFF" />
                 </Pressable>
               </View>

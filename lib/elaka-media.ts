@@ -3,7 +3,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import { trpc } from "@/lib/trpc";
 
-export type UploadedImage = { url: string };
+export type UploadedImage = { url: string; storagePath: string };
 
 export function useElakaImageUpload(maxBytes = 5 * 1024 * 1024) {
   const uploadMutation = trpc.elaka.media.uploadImage.useMutation();

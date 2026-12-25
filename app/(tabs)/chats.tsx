@@ -67,7 +67,10 @@ export default function ChatsScreen() {
                 <AvatarCircle name={requester.displayName} color={requester.avatarColor} size={40} />
                 <View style={styles.requestMid}>
                   <Text style={styles.requestName}>{requester.displayName}</Text>
-                  <Text style={styles.requestMeta}>{requester.publicUserId} wants to chat</Text>
+                  <Text style={styles.requestMeta}>
+                    {requester.publicUserId} wants to chat
+                    {request.listingTitle ? ` about ${request.listingTitle}` : ""}
+                  </Text>
                   {request.initialMessage ? <Text style={styles.requestMessage} numberOfLines={1}>{request.initialMessage}</Text> : null}
                 </View>
                 <View style={styles.requestActions}>

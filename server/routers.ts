@@ -4,8 +4,8 @@ import {
 } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
-import { elakaRouter } from "./elaka-router";
-import { adminRouter } from "./admin-router";
+import { firestoreElakaRouter } from "./firestore-elaka-router";
+import { firestoreAdminRouter } from "./firestore-admin-router";
 
 export const appRouter = router({
   system: systemRouter,
@@ -22,8 +22,8 @@ export const appRouter = router({
       } as const;
     }),
   }),
-  elaka: elakaRouter,
-  admin: adminRouter,
+  elaka: firestoreElakaRouter,
+  admin: firestoreAdminRouter,
 });
 
 export type AppRouter = typeof appRouter;

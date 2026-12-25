@@ -4,8 +4,8 @@ import superjson from "superjson";
 import type { AppRouter } from "@/server/routers";
 import { getApiBaseUrl } from "@/constants/oauth";
 import * as Auth from "@/lib/_core/auth";
-import { getElakaSessionToken } from "@/lib/elaka-device";
-import { Platform } from "react-native";
+import { getOrCreateDeviceId } from "@/lib/elaka-device";
+import { getCurrentFirebaseIdToken } from "@/lib/firebase-phone-auth";
 
 export const trpc = createTRPCReact<AppRouter>();
 
@@ -17,11 +17,12 @@ export function createTRPCClient() {
         transformer: superjson,
         async headers() {
           const token = await Auth.getSessionToken();
-          const elakaSession =
-            Platform.OS === "web" ? null : await getElakaSessionToken();
+          const deviceId = await getOrCreateDeviceId();
+          const firebaseIdToken = await getCurrentFirebaseIdToken();
           const headers: Record<string, string> = {};
           if (token) headers.Authorization = `Bearer ${token}`;
-          if (elakaSession) headers["x-elaka-session"] = elakaSession;
+          headers["x-elaka-device-id"] = deviceId;
+          if (firebaseIdToken) headers["x-firebase-id-token"] = firebaseIdToken;
           return headers;
         },
         fetch(url, options) {

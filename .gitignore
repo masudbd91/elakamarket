@@ -14,6 +14,7 @@ expo-env.d.ts
 
 # Native
 .kotlin/
+google-services.json
 *.orig.*
 *.jks
 *.p8
@@ -34,7 +35,11 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+
+# Firebase migration backups contain phone numbers and other private data
+/migration-backups/
 
 # typescript
 *.tsbuildinfo

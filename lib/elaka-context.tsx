@@ -2,7 +2,6 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   clearElakaSessionToken,
   getOrCreateDeviceId,
-  saveElakaSessionToken,
 } from "@/lib/elaka-device";
 import {
   checkLocationPermission,
@@ -53,7 +52,7 @@ type ElakaContextValue = {
   isLocating: boolean;
   locationError: string | null;
   requestLiveLocation: () => Promise<LiveCoordinates | null>;
-  setVerifiedSession: (token: string, profile: ElakaUserProfile) => Promise<void>;
+  setVerifiedSession: (profile: ElakaUserProfile) => Promise<void>;
   updateLocalUser: (profile: ElakaUserProfile) => void;
   refreshSession: () => Promise<void>;
   resetDeletedSession: () => Promise<void>;
@@ -113,8 +112,7 @@ export function ElakaProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setVerifiedSession = useCallback(
-    async (token: string, profile: ElakaUserProfile) => {
-      await saveElakaSessionToken(token);
+    async (profile: ElakaUserProfile) => {
       setHasExplicitlyCleared(false);
       setOverrideUser(profile);
       await utils.elaka.invalidate();
