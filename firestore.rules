@@ -1,0 +1,284 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    // Firebase Auth UIDs are stored as elaka_users/{authUid}. The document
+    // retains the legacy numeric Elaka id in its `id` field.
+    function currentUser() {
+      return get(/databases/$(database)/documents/elaka_users/$(request.auth.uid));
+    }
+
+    function currentUserId() {
+      return currentUser().data.id;
+    }
+
+    function inNeighborhood(neighborhoodId) {
+      return signedIn() && (
+        neighborhoodId == currentUser().data.primaryNeighborhoodId ||
+        neighborhoodId == currentUser().data.secondaryNeighborhoodId
+      );
+    }
+
+    function isListingOwner(data) {
+      return signedIn() && data.sellerId == currentUserId();
+    }
+
+    function isPostAuthor(data) {
+      return signedIn() && data.authorId == currentUserId();
+    }
+
+    function validNeighborhoodSelection(data) {
+      return data.primaryNeighborhoodId is int &&
+        (
+          (data.secondaryNeighborhoodId == null && data.activeScope == 'primary') ||
+          (
+            data.secondaryNeighborhoodId is int &&
+            data.secondaryNeighborhoodId != data.primaryNeighborhoodId &&
+            data.activeScope in ['primary', 'secondary', 'both']
+          )
+        );
+    }
+
+    function validListingImage(data, authUid, listingId) {
+      return data.imageCount is int && (
+        (data.imageCount == 0 && data.imagePath == null) ||
+        (
+          data.imageCount == 1 &&
+          data.imagePath == 'media/listings/' + authUid + '/' + listingId + '/image'
+        )
+      );
+    }
+
+    function validCommunityImage(data, authUid, postId) {
+      return data.imageCount is int && (
+        (data.imageCount == 0 && data.imageUrl == null) ||
+        (
+          data.imageCount == 1 &&
+          data.imageUrl == 'media/community/' + authUid + '/' + postId + '/image'
+        )
+      );
+    }
+
+    function acceptedRequestMatchesThread(data) {
+      return data.requestId != null &&
+        get(/databases/$(database)/documents/chat_requests/$(data.requestId)).data.status == 'accepted' &&
+        get(/databases/$(database)/documents/chat_requests/$(data.requestId)).data.requesterId == data.buyerId &&
+        get(/databases/$(database)/documents/chat_requests/$(data.requestId)).data.recipientId == data.sellerId &&
+        get(/databases/$(database)/documents/chat_requests/$(data.requestId)).data.requesterAuthUid == data.buyerAuthUid &&
+        get(/databases/$(database)/documents/chat_requests/$(data.requestId)).data.recipientAuthUid == data.sellerAuthUid;
+    }
+
+    function isChatMember(data) {
+      return signedIn() && (
+        (data.buyerId == currentUserId() && data.buyerAuthUid == request.auth.uid) ||
+        (data.sellerId == currentUserId() && data.sellerAuthUid == request.auth.uid)
+      );
+    }
+
+    function validThreadCreate(data) {
+      return isChatMember(data) &&
+        data.buyerAuthUid != data.sellerAuthUid &&
+        data.memberAuthUids.size() == 2 &&
+        data.memberAuthUids.hasAll([data.buyerAuthUid, data.sellerAuthUid]) &&
+        acceptedRequestMatchesThread(data);
+    }
+
+    match /elaka_users/{authUid} {
+      allow read: if signedIn() && (request.auth.uid == authUid || isAdmin());
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        signedIn() &&
+        request.auth.uid == authUid &&
+        resource.data.authUid == authUid &&
+        request.resource.data.authUid == authUid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'primaryNeighborhoodId', 'secondaryNeighborhoodId',
+          'activeScope', 'updatedAt'
+        ]) &&
+        validNeighborhoodSelection(request.resource.data)
+      );
+    }
+
+    match /neighborhoods/{neighborhoodId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /listings/{listingId} {
+      allow read: if signedIn() && inNeighborhood(resource.data.neighborhoodId);
+      allow create: if signedIn() &&
+        request.resource.data.keys().hasAll([
+          'id', 'sellerId', 'sellerAuthUid', 'neighborhoodId', 'title',
+          'description', 'category', 'priceBdt', 'isFree', 'isNegotiable',
+          'condition', 'status', 'imagePath', 'imageCount', 'meetupLandmark',
+          'viewsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          'id', 'sellerId', 'sellerAuthUid', 'neighborhoodId', 'title',
+          'description', 'category', 'priceBdt', 'isFree', 'isNegotiable',
+          'condition', 'status', 'imagePath', 'imageCount', 'meetupLandmark',
+          'viewsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isListingOwner(request.resource.data) &&
+        request.resource.data.sellerAuthUid == request.auth.uid &&
+        validListingImage(request.resource.data, request.auth.uid, listingId) &&
+        inNeighborhood(request.resource.data.neighborhoodId);
+      allow update: if isListingOwner(resource.data) &&
+        request.resource.data.sellerId == resource.data.sellerId &&
+        request.resource.data.sellerAuthUid == resource.data.sellerAuthUid &&
+        request.resource.data.imageCount == resource.data.imageCount &&
+        request.resource.data.imagePath == resource.data.imagePath &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'priceBdt', 'isFree',
+          'isNegotiable', 'condition', 'status', 'meetupLandmark',
+          'updatedAt', 'viewsCount'
+        ]);
+      allow delete: if isListingOwner(resource.data);
+    }
+
+    match /listing_favorites/{favoriteId} {
+      allow read: if signedIn() && resource.data.userId == currentUserId();
+      allow create: if signedIn() &&
+        request.resource.data.userId == currentUserId();
+      allow delete: if signedIn() && resource.data.userId == currentUserId();
+      allow update: if false;
+    }
+
+    match /community_posts/{postId} {
+      allow read: if signedIn() && inNeighborhood(resource.data.neighborhoodId);
+      allow create: if signedIn() &&
+        request.resource.data.keys().hasAll([
+          'id', 'authorId', 'authorAuthUid', 'neighborhoodId', 'topic',
+          'title', 'body', 'imageUrl', 'imageCount', 'createdAt', 'updatedAt'
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          'id', 'authorId', 'authorAuthUid', 'neighborhoodId', 'topic',
+          'title', 'body', 'imageUrl', 'imageCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isPostAuthor(request.resource.data) &&
+        request.resource.data.authorAuthUid == request.auth.uid &&
+        validCommunityImage(request.resource.data, request.auth.uid, postId) &&
+        inNeighborhood(request.resource.data.neighborhoodId);
+      allow update: if isPostAuthor(resource.data) &&
+        request.resource.data.authorId == resource.data.authorId &&
+        request.resource.data.authorAuthUid == resource.data.authorAuthUid &&
+        request.resource.data.imageCount == resource.data.imageCount &&
+        request.resource.data.imageUrl == resource.data.imageUrl &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'topic', 'title', 'body', 'updatedAt'
+        ]);
+      allow delete: if isPostAuthor(resource.data);
+    }
+
+    match /community_comments/{commentId} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.authorId == currentUserId() &&
+        request.resource.data.authorAuthUid == request.auth.uid;
+      allow update, delete: if signedIn() &&
+        resource.data.authorId == currentUserId() &&
+        resource.data.authorAuthUid == request.auth.uid &&
+        request.resource.data.authorId == resource.data.authorId &&
+        request.resource.data.authorAuthUid == resource.data.authorAuthUid;
+    }
+
+    match /community_likes/{likeId} {
+      allow read: if signedIn() && resource.data.userId == currentUserId();
+      allow create: if signedIn() &&
+        request.resource.data.userId == currentUserId();
+      allow delete: if signedIn() && resource.data.userId == currentUserId();
+      allow update: if false;
+    }
+
+    match /chat_requests/{requestId} {
+      allow read: if signedIn() && (
+        resource.data.requesterId == currentUserId() ||
+        resource.data.recipientId == currentUserId()
+      );
+      // The server resolves recipientId to recipientAuthUid. Clients must not
+      // forge that mapping because Storage Rules rely on it for private chat.
+      allow create, update: if false;
+      allow delete: if false;
+    }
+
+    match /chat_threads/{threadId} {
+      allow read: if isChatMember(resource.data);
+      allow update: if isChatMember(resource.data) &&
+        request.resource.data.buyerId == resource.data.buyerId &&
+        request.resource.data.sellerId == resource.data.sellerId &&
+        request.resource.data.listingId == resource.data.listingId &&
+        request.resource.data.requestId == resource.data.requestId &&
+        request.resource.data.buyerAuthUid == resource.data.buyerAuthUid &&
+        request.resource.data.sellerAuthUid == resource.data.sellerAuthUid &&
+        request.resource.data.memberAuthUids == resource.data.memberAuthUids &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'lastMessageText', 'lastMessageAt'
+        ]);
+      allow create: if validThreadCreate(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /chat_messages/{messageId} {
+      allow read: if signedIn() && isChatMember(
+        get(/databases/$(database)/documents/chat_threads/$(resource.data.threadId)).data
+      );
+      allow create: if signedIn() &&
+        request.resource.data.senderId == currentUserId() &&
+        request.resource.data.senderAuthUid == request.auth.uid &&
+        request.resource.data.keys().hasOnly([
+          'id', 'threadId', 'senderId', 'senderAuthUid', 'body',
+          'imageUrl', 'isRead', 'createdAt'
+        ]) &&
+        (
+          request.resource.data.imageUrl == null ||
+          request.resource.data.imageUrl.matches(
+            '^media/chat/[0-9]+/' + request.auth.uid + '/[^/]+$'
+          )
+        ) &&
+        isChatMember(
+          get(/databases/$(database)/documents/chat_threads/$(request.resource.data.threadId)).data
+        );
+      allow update, delete: if false;
+    }
+
+    match /user_reports/{reportId} {
+      allow create: if signedIn() &&
+        request.resource.data.reporterId == currentUserId() &&
+        request.resource.data.reporterAuthUid == request.auth.uid &&
+        request.resource.data.status == 'open' &&
+        request.resource.data.keys().hasOnly([
+          'id', 'reporterId', 'reporterAuthUid', 'targetType', 'targetId',
+          'reason', 'details', 'status', 'createdAt', 'updatedAt'
+        ]);
+      allow read, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // OTP challenges and durable sessions are server-only. Do not expose them
+    // to clients even after Firebase Phone Auth is enabled.
+    match /phone_otps/{id} { allow read, write: if false; }
+    match /elaka_sessions/{id} { allow read, write: if false; }
+    match /elaka_phone_bindings/{id} { allow read, write: if false; }
+    match /elaka_device_bindings/{id} { allow read, write: if false; }
+    match /chat_request_guards/{id} { allow read, write: if false; }
+    match /chat_request_thread_guards/{id} { allow read, write: if false; }
+    match /listing_thread_guards/{id} { allow read, write: if false; }
+    match /user_blocks/{id} { allow read, write: if false; }
+    match /moderation_audit_logs/{id} { allow read, write: if isAdmin(); }
+    match /users/{id} { allow read, write: if isAdmin(); }
+    match /seed_meta/{id} { allow read, write: if isAdmin(); }
+    match /local_places/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

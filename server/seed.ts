@@ -1,0 +1,487 @@
+import { eq } from "drizzle-orm";
+import {
+  communityComments,
+  communityPosts,
+  elakaUsers,
+  listings,
+  localPlaces,
+  neighborhoods,
+  seedMeta,
+} from "../drizzle/schema";
+import { getDb } from "./db";
+import { BANGLADESH_NEIGHBORHOODS } from "./neighborhood-data";
+
+export { BANGLADESH_NEIGHBORHOODS } from "./neighborhood-data";
+
+const SEED_VERSION_KEY = "elaka_bd_seed_v1";
+
+const SEED_IMAGES = {
+  bicycle: "https://images.unsplash.com/photo-1485965120184-e220f721d03e?w=900",
+  desk: "https://images.unsplash.com/photo-1497366754035-f200968a6e72?w=900",
+  phone: "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=900",
+  saree: "https://images.unsplash.com/photo-1610030469983-98e550d6193c?w=900",
+  fan: "https://images.unsplash.com/photo-1524758631624-e2822e304c36?w=900",
+  books: "https://images.unsplash.com/photo-1495446815901-a7297e633e8d?w=900",
+  kettle: "https://images.unsplash.com/photo-1585515320310-259814833e62?w=900",
+  lake: "https://images.unsplash.com/photo-1500534623283-312aede485b7?w=900",
+} as const;
+
+let seedPromise: Promise<void> | null = null;
+
+export async function ensureElakaSeeded(): Promise<void> {
+  if (seedPromise) return seedPromise;
+  seedPromise = runSeed().catch((err) => {
+    console.error("[Seed] Failed to seed Elaka data:", err);
+    seedPromise = null;
+  });
+  return seedPromise;
+}
+
+async function runSeed(): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+
+  const existing = await db
+    .select()
+    .from(seedMeta)
+    .where(eq(seedMeta.key, SEED_VERSION_KEY))
+    .limit(1);
+
+  if (existing.length > 0) {
+    return;
+  }
+
+  // 1. Insert neighborhoods idempotently
+  for (const n of BANGLADESH_NEIGHBORHOODS) {
+    await db
+      .insert(neighborhoods)
+      .values({ ...n })
+      .onDuplicateKeyUpdate({ set: { nameBn: n.nameBn, landmark: n.landmark } });
+  }
+
+  const allNeighborhoods = await db.select().from(neighborhoods);
+  const bySlug = new Map(allNeighborhoods.map((n) => [n.slug, n.id]));
+
+  const nid = (slug: string) => bySlug.get(slug) ?? allNeighborhoods[0]!.id;
+
+  // 2. Insert realistic Bangladesh neighbor seed accounts
+  const seedUsersData = [
+    {
+      phone: "+8801711000101",
+      deviceId: "seed-device-tahmid-01",
+      displayName: "Tahmid Rahman",
+      avatarColor: "#2C99D6",
+      trustScoreTenths: 428,
+      primaryNeighborhoodId: nid("dhanmondi"),
+      secondaryNeighborhoodId: nid("kalabagan"),
+    },
+    {
+      phone: "+8801811000102",
+      deviceId: "seed-device-nusrat-02",
+      displayName: "Nusrat Jahan",
+      avatarColor: "#EB2F33",
+      trustScoreTenths: 405,
+      primaryNeighborhoodId: nid("lalmatia"),
+      secondaryNeighborhoodId: nid("mohammadpur"),
+    },
+    {
+      phone: "+8801911000103",
+      deviceId: "seed-device-rafiq-03",
+      displayName: "Rafiqul Islam",
+      avatarColor: "#1E7CB3",
+      trustScoreTenths: 389,
+      primaryNeighborhoodId: nid("mirpur-10"),
+      secondaryNeighborhoodId: nid("shewrapara"),
+    },
+    {
+      phone: "+8801611000104",
+      deviceId: "seed-device-farhana-04",
+      displayName: "Farhana Akter",
+      avatarColor: "#0F766E",
+      trustScoreTenths: 441,
+      primaryNeighborhoodId: nid("banani"),
+      secondaryNeighborhoodId: nid("gulshan-1"),
+    },
+    {
+      phone: "+8801511000105",
+      deviceId: "seed-device-mahmud-05",
+      displayName: "Mahmudul Hasan",
+      avatarColor: "#D97706",
+      trustScoreTenths: 374,
+      primaryNeighborhoodId: nid("uttara-7"),
+      secondaryNeighborhoodId: nid("uttara-11"),
+    },
+    {
+      phone: "+8801711000106",
+      deviceId: "seed-device-sadia-06",
+      displayName: "Sadia Afrin",
+      avatarColor: "#7C3AED",
+      trustScoreTenths: 416,
+      primaryNeighborhoodId: nid("kalabagan"),
+      secondaryNeighborhoodId: nid("dhanmondi"),
+    },
+  ];
+
+  for (const [index, u] of seedUsersData.entries()) {
+    await db
+      .insert(elakaUsers)
+      .values({
+        ...u,
+        publicUserId: `ELK-${String(index + 1).padStart(6, "0")}`,
+        activeScope: "both",
+        firstBadgeUnlocked: true,
+        isSeedAccount: true,
+      })
+      .onDuplicateKeyUpdate({ set: { displayName: u.displayName } });
+  }
+
+  const seededUsers = await db.select().from(elakaUsers);
+  const uid = (phone: string) =>
+    seededUsers.find((u) => u.phone === phone)?.id ?? seededUsers[0]!.id;
+
+  const tahmidId = uid("+8801711000101");
+  const nusratId = uid("+8801811000102");
+  const rafiqId = uid("+8801911000103");
+  const farhanaId = uid("+8801611000104");
+  const mahmudId = uid("+8801511000105");
+  const sadiaId = uid("+8801711000106");
+
+  // 3. Seed authentic Bangladesh marketplace listings
+  const existingListings = await db.select().from(listings).limit(1);
+  if (existingListings.length === 0) {
+    const now = Date.now();
+    await db.insert(listings).values([
+      {
+        sellerId: tahmidId,
+        neighborhoodId: nid("dhanmondi"),
+        title: "Phoenix Hybrid Commuter Bicycle (26-inch)",
+        description:
+          "Used lightly for morning rides around Dhanmondi Lake. Smooth gears, fresh brake pads, and sturdy front basket mount. Selling because I'm relocating to Uttara next month.",
+        category: "vehicles",
+        priceBdt: 9500,
+        isFree: false,
+        isNegotiable: true,
+        condition: "like_new",
+        status: "available",
+        imageUrl: SEED_IMAGES.bicycle,
+        meetupLandmark: "Rabindra Sarobar Gate, Dhanmondi 8/A",
+        viewsCount: 48,
+        createdAt: new Date(now - 25 * 60 * 1000),
+      },
+      {
+        sellerId: nusratId,
+        neighborhoodId: nid("lalmatia"),
+        title: "Solid Segun Wood Study Desk + Chair Set",
+        description:
+          "Handcrafted Bangladeshi teak (Segun) study table with drawer and matching wooden chair. Zero termite issues, clean polish. Ideal for university students or home office.",
+        category: "furniture",
+        priceBdt: 7200,
+        isFree: false,
+        isNegotiable: true,
+        condition: "good",
+        status: "available",
+        imageUrl: SEED_IMAGES.desk,
+        meetupLandmark: "Lalmatia Block D Aarong Alley",
+        viewsCount: 64,
+        createdAt: new Date(now - 90 * 60 * 1000),
+      },
+      {
+        sellerId: sadiaId,
+        neighborhoodId: nid("kalabagan"),
+        title: "Handloom Dhakai Jamdani Saree (Sky Blue & Red)",
+        description:
+          "Worn once for a family Boishakh gathering. Authentic half-silk cotton blend with neat scarlet geometric motifs. Comes freshly ironed and folded.",
+        category: "fashion",
+        priceBdt: 4800,
+        isFree: false,
+        isNegotiable: false,
+        condition: "like_new",
+        status: "available",
+        imageUrl: SEED_IMAGES.saree,
+        meetupLandmark: "Kalabagan Krira Chakra Bus Stop",
+        viewsCount: 83,
+        createdAt: new Date(now - 3 * 60 * 60 * 1000),
+      },
+      {
+        sellerId: farhanaId,
+        neighborhoodId: nid("banani"),
+        title: "Samsung Galaxy A55 5G (8/256GB) with Box & Charger",
+        description:
+          "Official BD warranty expired last month. Zero scratches, always used with tempered glass. Original box, cable, and cash memo included. Meet in person to check IMEI.",
+        category: "electronics",
+        priceBdt: 31500,
+        isFree: false,
+        isNegotiable: true,
+        condition: "like_new",
+        status: "available",
+        imageUrl: SEED_IMAGES.phone,
+        meetupLandmark: "Banani Road 11 North End Cafe",
+        viewsCount: 112,
+        createdAt: new Date(now - 4 * 60 * 60 * 1000),
+      },
+      {
+        sellerId: rafiqId,
+        neighborhoodId: nid("mirpur-10"),
+        title: "Defender 16-inch Rechargeable Stand Fan (Load-Shedding Backup)",
+        description:
+          "Runs 5–6 hours on medium speed during power cuts. Battery replaced 4 months ago with genuine 12V dry cell. Quiet motor, great for study room.",
+        category: "home",
+        priceBdt: 3600,
+        isFree: false,
+        isNegotiable: true,
+        condition: "good",
+        status: "available",
+        imageUrl: SEED_IMAGES.fan,
+        meetupLandmark: "Mirpur 10 Metro Gate B",
+        viewsCount: 71,
+        createdAt: new Date(now - 6 * 60 * 60 * 1000),
+      },
+      {
+        sellerId: tahmidId,
+        neighborhoodId: nid("dhanmondi"),
+        title: "HSC Science Complete Books + Casio fx-991EX (Free for Student)",
+        description:
+          "Physics, Chemistry, Higher Math textbooks with clean chapter notes and working Casio scientific calculator. Giving away free to any HSC candidate in Dhanmondi or Kalabagan.",
+        category: "free",
+        priceBdt: 0,
+        isFree: true,
+        isNegotiable: false,
+        condition: "good",
+        status: "available",
+        imageUrl: SEED_IMAGES.books,
+        meetupLandmark: "Dhanmondi 27 Meena Bazar Front",
+        viewsCount: 95,
+        createdAt: new Date(now - 8 * 60 * 60 * 1000),
+      },
+      {
+        sellerId: nusratId,
+        neighborhoodId: nid("mohammadpur"),
+        title: "Stainless Steel Electric Kettle (1.8L) + 2 Tea Mugs",
+        description:
+          "Boils water in 2 minutes, auto shut-off works properly. Moving to a furnished flat so passing along our extra kettle and two ceramic mugs.",
+        category: "home",
+        priceBdt: 1150,
+        isFree: false,
+        isNegotiable: false,
+        condition: "like_new",
+        status: "reserved",
+        imageUrl: SEED_IMAGES.kettle,
+        meetupLandmark: "Mohammadpur Town Hall Super Market",
+        viewsCount: 39,
+        createdAt: new Date(now - 12 * 60 * 60 * 1000),
+      },
+      {
+        sellerId: mahmudId,
+        neighborhoodId: nid("uttara-7"),
+        title: "Solid Teak Study Table for Sector 7/11 Neighbors",
+        description:
+          "Compact 4ft study desk with cable grommet and side shelf. Easy to carry on a CNG or van within Uttara.",
+        category: "furniture",
+        priceBdt: 5400,
+        isFree: false,
+        isNegotiable: true,
+        condition: "good",
+        status: "available",
+        imageUrl: SEED_IMAGES.desk,
+        meetupLandmark: "Uttara Sector 7 Lake Park Gate",
+        viewsCount: 29,
+        createdAt: new Date(now - 18 * 60 * 60 * 1000),
+      },
+    ]);
+  }
+
+  // 4. Seed Bangladesh community posts & starter comments
+  const existingPosts = await db.select().from(communityPosts).limit(1);
+  if (existingPosts.length === 0) {
+    const now = Date.now();
+    await db.insert(communityPosts).values([
+      {
+        authorId: tahmidId,
+        neighborhoodId: nid("dhanmondi"),
+        topic: "news",
+        title: "Morning walking group at Dhanmondi Lake (6:30 AM)",
+        body: "We've been doing a 4 km brisk walk from Road 8 bridge to Rabindra Sarobar every morning. Neighbors from Dhanmondi, Kalabagan, and Lalmatia are welcome — we grab lemon tea together after!",
+        imageUrl: SEED_IMAGES.lake,
+        createdAt: new Date(now - 40 * 60 * 1000),
+      },
+      {
+        authorId: sadiaId,
+        neighborhoodId: nid("kalabagan"),
+        topic: "recommendations",
+        title: "Reliable AC servicing technician near Kalabagan / Green Road?",
+        body: "Summer humidity is kicking in and our split AC needs a thorough water wash and gas check. Anyone have a trustworthy local technician who charges fairly without hidden fees?",
+        imageUrl: null,
+        createdAt: new Date(now - 3 * 60 * 60 * 1000),
+      },
+      {
+        authorId: nusratId,
+        neighborhoodId: nid("lalmatia"),
+        topic: "safety",
+        title: "DESCO maintenance schedule notice for Block C & D",
+        body: "Just heard from the local substation line team that there may be a 90-minute maintenance shutdown tomorrow between 9:00 AM and 10:30 AM. Please charge IPS and power banks tonight.",
+        imageUrl: null,
+        createdAt: new Date(now - 5 * 60 * 60 * 1000),
+      },
+      {
+        authorId: rafiqId,
+        neighborhoodId: nid("mirpur-10"),
+        topic: "tuition_jobs",
+        title: "Looking for BUET/DU Math & Physics tutor (Class 10, English Version)",
+        body: "3 days a week near Mirpur 10 Metro Gate. Prefer someone living in Mirpur or Shewrapara so commuting is easy. Honorarium ৳7,000/month. Please comment below.",
+        imageUrl: null,
+        createdAt: new Date(now - 7 * 60 * 60 * 1000),
+      },
+      {
+        authorId: farhanaId,
+        neighborhoodId: nid("banani"),
+        topic: "lost_found",
+        title: "Found a brown leather cardholder near Banani Road 11 bridge",
+        body: "Picked up a slim brown cardholder with a Metro Rapid Pass inside around 5:15 PM today. Left my contact with the pharmacy counter beside the bridge — comment with the last 4 digits of the pass to claim.",
+        imageUrl: null,
+        createdAt: new Date(now - 10 * 60 * 60 * 1000),
+      },
+    ]);
+
+    const insertedPosts = await db.select().from(communityPosts);
+    if (insertedPosts.length >= 2) {
+      await db.insert(communityComments).values([
+        {
+          postId: insertedPosts[0]!.id,
+          authorId: sadiaId,
+          body: "Count me in from tomorrow! I usually jog near Road 7 anyway.",
+          createdAt: new Date(now - 20 * 60 * 1000),
+        },
+        {
+          postId: insertedPosts[1]!.id,
+          authorId: tahmidId,
+          body: "Try Kamal Bhai from Kalabagan 1st Lane — he cleaned two units for us last month for ৳800 each, very neat work.",
+          createdAt: new Date(now - 2 * 60 * 60 * 1000),
+        },
+      ]);
+    }
+  }
+
+  // 5. Seed nearby local Bangladesh businesses & meetup landmarks
+  const existingPlaces = await db.select().from(localPlaces).limit(1);
+  if (existingPlaces.length === 0) {
+    await db.insert(localPlaces).values([
+      {
+        neighborhoodId: nid("dhanmondi"),
+        addedByUserId: tahmidId,
+        name: "Rabindra Sarobar Mama'r Cha & Singara",
+        category: "tea_snacks",
+        address: "Dhanmondi Road 8/A Lake Walkway",
+        openHours: "6:30 AM – 10:30 PM",
+        phoneHint: "Cash / bKash accepted",
+        description: "Famous malai cha, crispy evening singara, and a bright public spot where neighbors safely hand off marketplace items.",
+        lat: 23.7458,
+        lng: 90.3774,
+        ratingTenths: 48,
+        reviewsCount: 34,
+      },
+      {
+        neighborhoodId: nid("dhanmondi"),
+        addedByUserId: sadiaId,
+        name: "Lazz Pharma Dhanmondi 27",
+        category: "pharmacy",
+        address: "House 14, Road 27, Dhanmondi",
+        openHours: "Open 24 Hours",
+        phoneHint: "01711-002700",
+        description: "24/7 authentic medicines, baby essentials, and blood pressure check desk.",
+        lat: 23.7519,
+        lng: 90.3741,
+        ratingTenths: 47,
+        reviewsCount: 52,
+      },
+      {
+        neighborhoodId: nid("kalabagan"),
+        addedByUserId: sadiaId,
+        name: "Kalabagan Fresh Kacha Bazar",
+        category: "grocery",
+        address: "Kalabagan 1st Lane Entrance",
+        openHours: "6:00 AM – 9:30 PM",
+        phoneHint: "Morning fresh fish & greens",
+        description: "Clean neighborhood morning market for deshi vegetables, Hilsha/Rui fish, and organic eggs.",
+        lat: 23.7492,
+        lng: 90.3815,
+        ratingTenths: 45,
+        reviewsCount: 28,
+      },
+      {
+        neighborhoodId: nid("lalmatia"),
+        addedByUserId: nusratId,
+        name: "Shilpi Ladies & Gents Tailors",
+        category: "tailor_laundry",
+        address: "Lalmatia Block D, Road 2",
+        openHours: "10:00 AM – 9:00 PM (Fri off)",
+        phoneHint: "Express 48h stitching",
+        description: "Trusted neighborhood master tailor for salwar kameez, Jamdani blouses, and quick trouser alterations.",
+        lat: 23.7568,
+        lng: 90.3702,
+        ratingTenths: 49,
+        reviewsCount: 19,
+      },
+      {
+        neighborhoodId: nid("mohammadpur"),
+        addedByUserId: nusratId,
+        name: "Town Hall Quick Laptop & Phone Care",
+        category: "repair_tech",
+        address: "Mohammadpur Town Hall Arcade, Shop 12",
+        openHours: "11:00 AM – 9:00 PM",
+        phoneHint: "Same-day screen & battery",
+        description: "Honest diagnostics for MacBooks, Windows laptops, and Android batteries while you wait.",
+        lat: 23.7649,
+        lng: 90.3602,
+        ratingTenths: 46,
+        reviewsCount: 23,
+      },
+      {
+        neighborhoodId: nid("mirpur-10"),
+        addedByUserId: rafiqId,
+        name: "Mirpur 10 Science Study Hub",
+        category: "tuition",
+        address: "Block C, Road 4, near Metro Pillar 252",
+        openHours: "3:00 PM – 9:00 PM",
+        phoneHint: "SSC & HSC small batches",
+        description: "Quiet neighborhood study room and verified university tutors for Math, Physics, and ICT.",
+        lat: 23.8076,
+        lng: 90.3694,
+        ratingTenths: 47,
+        reviewsCount: 15,
+      },
+      {
+        neighborhoodId: nid("banani"),
+        addedByUserId: farhanaId,
+        name: "Banani Road 11 Corner Bakery & Coffee",
+        category: "tea_snacks",
+        address: "Road 11, Block F, Banani",
+        openHours: "8:00 AM – 11:00 PM",
+        phoneHint: "Wi-Fi & safe daytime meetup",
+        description: "Fresh patties, filter coffee, and convenient seating right off Road 11.",
+        lat: 23.7941,
+        lng: 90.4073,
+        ratingTenths: 48,
+        reviewsCount: 41,
+      },
+      {
+        neighborhoodId: nid("uttara-7"),
+        addedByUserId: mahmudId,
+        name: "Sector 7 Care Pharmacy & Diagnostics",
+        category: "pharmacy",
+        address: "Road 18, Sector 7, Uttara",
+        openHours: "7:00 AM – 12:00 AM",
+        phoneHint: "Home delivery in Sector 7 & 11",
+        description: "Neighborhood pharmacy with fast local delivery and prescription refills.",
+        lat: 23.8702,
+        lng: 90.3991,
+        ratingTenths: 46,
+        reviewsCount: 21,
+      },
+    ]);
+  }
+
+  // Record completion only after all seed steps succeed
+  await db.insert(seedMeta).values({ key: SEED_VERSION_KEY }).onDuplicateKeyUpdate({
+    set: { completedAt: new Date() },
+  });
+}
