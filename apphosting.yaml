@@ -13,6 +13,20 @@ env:
     value: "elakamarket-b472c"
     availability:
       - BUILD
+  - variable: EXPO_PUBLIC_FIREBASE_API_KEY
+    value: "AIzaSyC0c4gUq3B29MptG2oKn-ksmGpaQ8yDJjs"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: "elakamarket-b472c.firebaseapp.com"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: EXPO_PUBLIC_FIREBASE_PROJECT_ID
+    value: "elakamarket-b472c"
+    availability:
+      - BUILD
       - RUNTIME
   - variable: EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET
     value: "elakamarket-b472c.firebasestorage.app"
