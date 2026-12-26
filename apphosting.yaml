@@ -29,3 +29,8 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  - variable: EXPO_PUBLIC_API_BASE_URL
+    value: "https://elakamarket--elakamarket-b472c.asia-southeast1.hosted.app"
+    availability:
+      - BUILD
+      - RUNTIME
