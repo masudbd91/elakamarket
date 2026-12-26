@@ -1,17 +1,31 @@
-scripts:
-  buildCommand: pnpm build
-  runCommand: pnpm start
-
 env:
-  - variable: EXPO_PUBLIC_API_BASE_URL
-    value: same-origin
+  - variable: EXPO_PUBLIC_FIREBASE_API_KEY
+    value: "AIzaSyC0c4gUq3B29MptG2oKn-ksmGpaQ8yDJjs"
     availability:
       - BUILD
-  - variable: EXPO_PUBLIC_ENV
-    value: production
+      - RUNTIME
+  - variable: EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: "elakamarket-b472c.firebaseapp.com"
     availability:
       - BUILD
-  - variable: ELAKA_APP_HOSTING_WEB_BUILD
-    value: "true"
+      - RUNTIME
+  - variable: EXPO_PUBLIC_FIREBASE_PROJECT_ID
+    value: "elakamarket-b472c"
     availability:
       - BUILD
+      - RUNTIME
+  - variable: EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: "elakamarket-b472c.firebasestorage.app"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "479930752888"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: EXPO_PUBLIC_FIREBASE_APP_ID
+    value: "1:479930752888:web:16dda6b7a1b123870bf28d"
+    availability:
+      - BUILD
+      - RUNTIME
